@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.pyc
+*.o
+*.so
+*.a
+*.hpgl
+*-fixed.hpgl
+build/
+dist/
+.cache/
+pipx-home/
+pipx-bin/

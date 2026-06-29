@@ -1,0 +1,6 @@
+    72.9ms (setup:1113): 2026-06-29 12:34:33
+    73.0ms (setup:1114): /usr/bin/pipx uninstall inkcut
+    73.0ms (setup:1115): pipx version is 1.8.0
+    73.0ms (setup:1116): Default python interpreter is '/usr/bin/python3.14'
+    73.2ms (run_pipx_command:233): Virtual Environment location is /home/andy/projects/vevor-linux-cutter/.pipx/home/venvs/inkcut
+    73.4ms (cli:1192): pipx finished.
