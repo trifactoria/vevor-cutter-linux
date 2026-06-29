@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg"
+     width="1in" height="1in"
+     viewBox="0 0 1 1">
+  <g id="cut-paths" fill="none" stroke="#000000" stroke-width="0.001">
+
+    <path id="square-025" d="M 0.25 0.25 L 0.50 0.25 L 0.50 0.50 L 0.25 0.50 Z"/>
+
+  </g>
+</svg>

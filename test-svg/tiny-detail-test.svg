@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg"
+     width="2.5in" height="1in"
+     viewBox="0 0 2.5 1">
+  <g id="cut-paths" fill="none" stroke="#000000" stroke-width="0.001">
+
+    <path id="tiny-square-0125" d="M 0.25 0.25 L 0.375 0.25 L 0.375 0.375 L 0.25 0.375 Z"/>
+    <path id="tiny-square-01875" d="M 0.55 0.25 L 0.7375 0.25 L 0.7375 0.4375 L 0.55 0.4375 Z"/>
+    <path id="tiny-v" d="M 1.00 0.25 L 1.10 0.25 L 1.20 0.55 L 1.30 0.25 L 1.40 0.25 L 1.23 0.75 L 1.17 0.75 Z"/>
+    <path id="tiny-w" d="M 1.65 0.25 L 1.75 0.25 L 1.82 0.58 L 1.92 0.25 L 2.02 0.58 L 2.09 0.25 L 2.19 0.25 L 2.06 0.75 L 1.98 0.75 L 1.92 0.50 L 1.86 0.75 L 1.78 0.75 Z"/>
+
+  </g>
+</svg>
