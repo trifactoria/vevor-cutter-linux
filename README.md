@@ -1,36 +1,88 @@
-# vevor-linux-cutter
+# VEVOR Linux Cutter
 
-> Making inexpensive HPGL vinyl cutters easy to use on Linux.
+> **Making inexpensive HPGL vinyl cutters plug-and-play on Linux.**
 
-`vevor-linux-cutter` is an open source project focused on eliminating the common Linux pain points of inexpensive USB vinyl cutters.
+`vevor-linux-cutter` is an open-source toolkit for running inexpensive HPGL-compatible USB vinyl cutters on Linux without fighting Python dependency issues, USB printer drivers, or confusing cutter setup.
 
-The initial development target is the **VEVOR SK720T 28" USB cutter**, but the long-term goal is to support any HPGL-compatible cutter that benefits from a modern Linux workflow.
+The project currently targets the **VEVOR SK720T** but is being designed so the calibration tools and Inkcut improvements can be used with **any HPGL-compatible cutter**.
 
 ---
 
-## Current Status
+# Current Status
 
-This project is **actively under development**.
+**This project is actively under development.**
 
-Working today:
+Current working features:
 
-- ✅ Native USB communication (libusb)
-- ✅ No serial adapter required
+- ✅ Native USB communication using libusb
+- ✅ No `/dev/usb/lp*` printer device required
 - ✅ Inkcut 2.1.7 development environment
 - ✅ HPGL validation
 - ✅ HPGL repair
 - ✅ HPGL debugging
 - ✅ Built-in cutter test mode
 - ✅ Automatic return-to-origin handling
+- ✅ USB diagnostics
 - ✅ Setup and verification scripts
-- ✅ Calibration SVG generation
+- ✅ SVG calibration files
 
-Work in progress:
+Current work in progress:
 
 - Inkcut transport integration
-- Generic cutter calibration
-- Automated installer
+- Generic cutter calibration wizard
+- Automatic X/Y scaling calibration
 - AppImage packaging
+- Simplified installer
+
+---
+
+# Screenshots
+
+| Blade Offset Test | Device Connection |
+|-------------------|-------------------|
+| ![](screenshots/02-blade-offset-basic-test-svg.png) | ![](screenshots/configure-device-connection.png) |
+
+| Device Settings | Protocol Settings |
+|-----------------|-------------------|
+| ![](screenshots/configure-device-general.png) | ![](screenshots/configure-device-protocol.png) |
+
+---
+
+# Quick Start
+
+Clone the repository:
+
+```bash
+git clone https://github.com/YOUR_USERNAME/vevor-linux-cutter.git
+
+cd vevor-linux-cutter
+```
+
+Create the Inkcut development environment:
+
+```bash
+./scripts/setup-inkcut.sh
+```
+
+Verify the installation:
+
+```bash
+./scripts/check-install.sh
+```
+
+You should see:
+
+```
+All basic checks completed.
+```
+
+Launch Inkcut:
+
+```bash
+source .venv-inkcut/bin/activate
+
+inkcut
+```
 
 ---
 
@@ -41,175 +93,272 @@ config/
     udev configuration
 
 inkcut-patches/
-    patches and custom Inkcut components
+    Inkcut modifications
 
 scripts/
-    build, install and verification scripts
+    installation, build and verification scripts
 
 test-svg/
-    SVG calibration and blade-offset test files
+    SVG calibration and blade-offset tests
 
 vevor-cut/
-    native C USB sender
+    Native USB HPGL sender written in C
+
+screenshots/
+    Images used in this README
 ```
 
 ---
 
-# Project Components
-
-## vevor-cut
-
-`vevor-cut` is a native C application that sends HPGL directly to supported USB cutters using **libusb**.
-
-Instead of relying on Linux printer devices (`/dev/usb/lp*`), it communicates directly with the cutter's USB Bulk OUT endpoint.
-
-Current commands:
-
-```
-vevor-cut file.hpgl
-vevor-cut --test
-vevor-cut --dry-run file.hpgl
-vevor-cut --debug file.hpgl
-vevor-cut --fix file.hpgl
-vevor-cut --info
-vevor-cut --verbose file.hpgl
-vevor-cut --force file.hpgl
-```
-
-Features include:
-
-- HPGL validation
-- HPGL repair
-- startup safety commands
-- automatic return-to-origin trailer
-- USB diagnostics
-- test cut generation
-
----
-
-## Inkcut
-
-The repository contains scripts for creating a dedicated Inkcut development environment.
-
-Current target:
-
-- Inkcut 2.1.7
-- Python 3.12
-
-The goal is to make Inkcut easy to patch without requiring users to manually manage Python environments.
-
----
-
-## Calibration SVGs
-
-The repository includes SVG files for testing:
-
-- blade offset
-- small lettering
-- basic geometry
-
-These files can be opened directly in Inkcut.
-
----
-
-# Development Workflow
+# How It Works
 
 Current workflow:
 
 ```
-SVG
-   ↓
+Inkscape
+
+      ↓
 
 Inkcut
 
-   ↓
+      ↓
 
-HPGL
+Save HPGL
 
-   ↓
+      ↓
 
 vevor-cut
 
-   ↓
+      ↓
 
 USB
 
-   ↓
+      ↓
 
 Cutter
 ```
 
----
+Currently Inkcut saves HPGL to disk.
 
-# Why This Exists
+`vevor-cut` then validates, repairs if necessary, and sends the job directly to the cutter over USB.
 
-Most inexpensive vinyl cutters work well once configured correctly.
-
-Unfortunately Linux users often run into problems including:
-
-- Python dependency issues
-- virtual environments
-- USB printer drivers
-- HPGL transports
-- inconsistent setup instructions
-
-This project attempts to provide a clean, documented workflow instead of requiring every user to rediscover the same solutions.
+The long-term goal is to eliminate the "Save to File" step and have Inkcut send directly through `vevor-cut`.
 
 ---
 
-# Roadmap
+# Using vevor-cut
 
-## Near-term
+## Test USB Communication
 
-- Patch Inkcut to send directly through `vevor-cut`
-- Remove the "Save to File → Send" workflow
-- Add calibration utilities directly into Inkcut
-- Improve HPGL diagnostics
-- Add automated USB detection
+Draw a 1/4" square at the machine origin.
+
+```bash
+vevor-cut --test
+```
+
+---
+
+## Send an HPGL File
+
+```bash
+vevor-cut my-job.hpgl
+```
+
+---
+
+## Preview Without Sending
+
+```bash
+vevor-cut --dry-run my-job.hpgl
+```
+
+---
+
+## Show HPGL Repairs
+
+```bash
+vevor-cut --debug my-job.hpgl
+```
+
+Displays:
+
+- startup commands added
+- repaired commands
+- shutdown commands added
+- final payload size
+
+---
+
+## Repair a File
+
+```bash
+vevor-cut --fix broken.hpgl
+```
+
+Creates:
+
+```
+broken-fixed.hpgl
+```
+
+---
+
+## Display USB Information
+
+```bash
+vevor-cut --info
+```
+
+Displays:
+
+- USB VID/PID
+- endpoint information
+- kernel driver state
+- interface information
+
+---
+
+## Verbose Mode
+
+```bash
+vevor-cut --verbose my-job.hpgl
+```
+
+Prints every HPGL command as it is transmitted.
+
+---
+
+# Included Test Files
+
+The repository currently contains SVG calibration files for:
+
+- blade offset
+- small lettering
+- tiny details
+- basic geometry
+
+Open these directly in Inkcut and send them to the cutter to verify calibration.
+
+---
+
+# Troubleshooting
+
+## Cutter Not Found
+
+Run:
+
+```bash
+vevor-cut --info
+```
+
+Verify:
+
+- Cutter is powered on
+- USB cable is connected
+- Correct USB VID/PID is detected
+
+---
+
+## Permission Denied
+
+If
+
+```
+sudo vevor-cut --test
+```
+
+works but
+
+```
+vevor-cut --test
+```
+
+does not, your udev rules are not installed correctly.
+
+Run the setup script again or reload the rules.
+
+---
+
+## Inkcut Will Not Start
+
+Activate the environment:
+
+```bash
+source .venv-inkcut/bin/activate
+```
+
+Then run:
+
+```bash
+inkcut
+```
+
+If Qt is missing:
+
+```bash
+./scripts/setup-inkcut.sh
+```
+
+---
+
+## Cutter Does Not Return to Origin
+
+Run:
+
+```bash
+vevor-cut --debug file.hpgl
+```
+
+Verify that the output shows a return-to-origin trailer being appended.
+
+---
+
+## Blade Cuts Are Uneven
+
+Things to check:
+
+- Blade offset
+- Blade depth
+- Cutting speed
+- Blade holder play
+- Blade quality
+
+The included blade-offset SVG is intended for dialing these settings in.
+
+---
+
+# Development Roadmap
+
+## Inkcut Integration
+
+- Replace "Save to File" with direct `vevor-cut` transport
+- Native VEVOR USB transport
+- Automatic USB detection
+
+---
 
 ## Calibration
 
-Add built-in calibration tools including:
+Generic calibration tools for **all HPGL cutters**, including:
 
-- blade offset tests
-- corner compensation
-- X/Y scaling
-- dimensional accuracy
-- small text tests
+- One-click calibration cut
+- Automatic X/Y scaling correction
+- Blade-offset wizard
+- Dimensional accuracy tests
+- Material profiles
 
-The goal is to allow users to measure a calibration cut once and let Inkcut automatically compensate for cutter-specific dimensional error.
-
-## Installation
-
-Provide a one-command setup that:
-
-- creates the required Python environment
-- installs Inkcut
-- builds `vevor-cut`
-- installs required udev rules
-- verifies the installation
-
-## Packaging
-
-Future packaging targets include:
-
-- AppImage
-- Docker build environment
-- distribution packages where practical
+The goal is for a user to measure one calibration sheet and have Inkcut automatically compensate for dimensional error without manually resizing jobs.
 
 ---
 
-# Current Hardware
+## Packaging
 
-Primary development hardware:
+Planned distribution methods:
 
-- VEVOR SK720T
-- USB (libusb)
-- HPGL
-
-Linux:
-
-- Ubuntu 26.04
+- AppImage
+- Docker development environment
+- One-command installer
+- Pre-built releases
 
 ---
 
@@ -217,14 +366,22 @@ Linux:
 
 Contributions are welcome.
 
-Areas of particular interest include:
+Useful contributions include:
 
+- Additional cutter support
 - Inkcut improvements
-- HPGL generation
+- Calibration tooling
+- HPGL protocol improvements
+- Documentation
 - Linux packaging
-- USB compatibility
-- calibration tooling
-- documentation
+
+If reporting a bug, please include:
+
+- Linux distribution
+- Cutter model
+- USB VID/PID
+- `vevor-cut --info` output
+- Sample HPGL if applicable
 
 ---
 
