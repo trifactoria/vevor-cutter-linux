@@ -58,10 +58,9 @@ git clone https://github.com/YOUR_USERNAME/vevor-linux-cutter.git
 cd vevor-linux-cutter
 ```
 
-Create the Inkcut development environment:
-
+Install the dependencies and patches for inkcut (this is a simple script that calls other scripts, it's somewhat ubuntu 26.04 specific):
 ```bash
-./scripts/setup-inkcut.sh
+./scripts/install.sh
 ```
 
 Verify the installation:
