@@ -26,9 +26,10 @@ static const char *PRELUDE =
 
 static const char *TRAILER =
     "\r\nPU;\r\n"
+    "PA;\r\n"
     "PU0,0;\r\n"
     "PU;\r\n"
-    "SP0;\r\n"
+    "PU0,0;\r\n"
     "PU;\r\n";
 
 static void usage(void) {
@@ -132,6 +133,41 @@ static int validate_hpgl(const char *hpgl, size_t hpgl_len) {
     return 1;
 }
 
+static size_t trim_ws_right(const char *s, size_t n) {
+    while (n > 0 && (s[n-1] == '\r' || s[n-1] == '\n' || s[n-1] == ' ' || s[n-1] == '\t')) {
+        n--;
+    }
+    return n;
+}
+
+static int ends_with_cmd(const char *s, size_t n, const char *cmd) {
+    n = trim_ws_right(s, n);
+    size_t cmd_len = strlen(cmd);
+    return n >= cmd_len && memcmp(s + n - cmd_len, cmd, cmd_len) == 0;
+}
+
+static size_t strip_trailing_reset_commands(const char *s, size_t n) {
+    n = trim_ws_right(s, n);
+
+    while (1) {
+        if (ends_with_cmd(s, n, "IN;")) {
+            n = trim_ws_right(s, n) - 3;
+            n = trim_ws_right(s, n);
+            continue;
+        }
+
+        if (ends_with_cmd(s, n, "SP0;")) {
+            n = trim_ws_right(s, n) - 4;
+            n = trim_ws_right(s, n);
+            continue;
+        }
+
+        break;
+    }
+
+    return n;
+}
+
 static char *build_payload(
     const char *input,
     size_t input_len,
@@ -139,10 +175,17 @@ static char *build_payload(
     int *added_pre,
     int *added_trailer
 ) {
-    *added_pre = !starts_with_prelude(input, input_len);
-    *added_trailer = !ends_with_trailer(input, input_len);
+    size_t clean_input_len = strip_trailing_reset_commands(input, input_len);
 
-    size_t total = input_len;
+    *added_pre = !starts_with_prelude(input, clean_input_len);
+    *added_trailer = !ends_with_trailer(input, clean_input_len);
+
+    if (clean_input_len != input_len) {
+        fprintf(stderr, "Removed %zu trailing reset/control bytes before appending trailer.\n",
+                input_len - clean_input_len);
+    }
+
+    size_t total = clean_input_len;
     size_t pre_len = strlen(PRELUDE);
     size_t trailer_len = strlen(TRAILER);
 
@@ -159,8 +202,8 @@ static char *build_payload(
         pos += pre_len;
     }
 
-    memcpy(out + pos, input, input_len);
-    pos += input_len;
+    memcpy(out + pos, input, clean_input_len);
+    pos += clean_input_len;
 
     if (*added_trailer) {
         memcpy(out + pos, TRAILER, trailer_len);
