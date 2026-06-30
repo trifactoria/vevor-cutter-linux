@@ -1,13 +1,34 @@
+# Python / envs
 .venv/
+.venv-*/
+.pipx/
 __pycache__/
 *.pyc
+*.pyo
+*.pyd
+
+# Build outputs
 *.o
 *.so
 *.a
-*.hpgl
-*-fixed.hpgl
 build/
 dist/
+*.egg-info/
+
+# Generated cutter files
+*.hpgl
+*.plt
+*-fixed.hpgl
+output/
+diagnostics/
+
+# Local/editor cruft
 .cache/
-pipx-home/
-pipx-bin/
+.DS_Store
+*.swp
+*.bak
+*.tmp
+
+# App/build packaging output
+appimage/*.AppImage
+docker/.cache/
