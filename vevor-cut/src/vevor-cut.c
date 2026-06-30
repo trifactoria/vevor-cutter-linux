@@ -1,4 +1,5 @@
 #include <libusb-1.0/libusb.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -249,11 +250,213 @@ static int write_file(const char *path, const char *data, size_t len) {
     return 0;
 }
 
+static void print_usb_string(libusb_device_handle *h, uint8_t index, const char *label) {
+    unsigned char buf[256];
+
+    if (!h || index == 0) {
+        fprintf(stderr, "%s: unavailable\n", label);
+        return;
+    }
+
+    int r = libusb_get_string_descriptor_ascii(h, index, buf, sizeof(buf));
+    if (r < 0) {
+        fprintf(stderr, "%s: unavailable (%s)\n", label, libusb_error_name(r));
+        return;
+    }
+
+    fprintf(stderr, "%s: %s\n", label, buf);
+}
+
+static void print_kernel_driver_status(libusb_device_handle *h, int iface) {
+    if (!h) {
+        fprintf(stderr, "Kernel driver attached: unknown (device could not be opened)\n");
+        return;
+    }
+
+    int active = libusb_kernel_driver_active(h, iface);
+    if (active == 1) {
+        fprintf(stderr, "Kernel driver attached: yes, probably usblp\n");
+    } else if (active == 0) {
+        fprintf(stderr, "Kernel driver attached: no\n");
+    } else {
+        fprintf(stderr, "Kernel driver attached: unknown (%s)\n", libusb_error_name(active));
+    }
+}
+
+static int kernel_driver_state(libusb_device_handle *h, int iface) {
+    if (!h) return -999;
+    return libusb_kernel_driver_active(h, iface);
+}
+
+static int find_bulk_out_endpoint(
+    const struct libusb_interface_descriptor *iface_desc,
+    uint8_t *ep_out
+) {
+    for (int i = 0; i < iface_desc->bNumEndpoints; i++) {
+        const struct libusb_endpoint_descriptor *ep = &iface_desc->endpoint[i];
+        int direction = ep->bEndpointAddress & LIBUSB_ENDPOINT_DIR_MASK;
+        int transfer_type = ep->bmAttributes & LIBUSB_TRANSFER_TYPE_MASK;
+
+        if (direction == LIBUSB_ENDPOINT_OUT && transfer_type == LIBUSB_TRANSFER_TYPE_BULK) {
+            *ep_out = ep->bEndpointAddress;
+            return 1;
+        }
+    }
+
+    return 0;
+}
+
+static int find_interface(
+    libusb_device *dev,
+    int want_class,
+    int want_iface,
+    uint8_t *config_value,
+    uint8_t *iface_number,
+    uint8_t *ep_out
+) {
+    struct libusb_device_descriptor desc;
+    int r = libusb_get_device_descriptor(dev, &desc);
+    if (r != 0) return 0;
+
+    /* Check every configuration/alternate setting so --info can help with
+       devices that are visible but not configured exactly like the SK720T. */
+    for (uint8_t c = 0; c < desc.bNumConfigurations; c++) {
+        struct libusb_config_descriptor *config = NULL;
+        r = libusb_get_config_descriptor(dev, c, &config);
+        if (r != 0) continue;
+
+        for (int i = 0; i < config->bNumInterfaces; i++) {
+            const struct libusb_interface *iface = &config->interface[i];
+
+            for (int a = 0; a < iface->num_altsetting; a++) {
+                const struct libusb_interface_descriptor *iface_desc = &iface->altsetting[a];
+
+                if (want_iface >= 0 && iface_desc->bInterfaceNumber != want_iface) continue;
+                if (want_class >= 0 && iface_desc->bInterfaceClass != want_class) continue;
+
+                if (find_bulk_out_endpoint(iface_desc, ep_out)) {
+                    *config_value = config->bConfigurationValue;
+                    *iface_number = iface_desc->bInterfaceNumber;
+                    libusb_free_config_descriptor(config);
+                    return 1;
+                }
+            }
+        }
+
+        libusb_free_config_descriptor(config);
+    }
+
+    return 0;
+}
+
+static void print_device_identity(
+    libusb_device *dev,
+    libusb_device_handle *h,
+    const struct libusb_device_descriptor *desc
+) {
+    fprintf(stderr, "VID:PID: %04x:%04x\n", desc->idVendor, desc->idProduct);
+    fprintf(stderr, "Bus: %u\n", libusb_get_bus_number(dev));
+    fprintf(stderr, "Address: %u\n", libusb_get_device_address(dev));
+    print_usb_string(h, desc->iManufacturer, "Manufacturer");
+    print_usb_string(h, desc->iProduct, "Product");
+}
+
+static void print_supported_device(libusb_device *dev) {
+    struct libusb_device_descriptor desc;
+    libusb_device_handle *h = NULL;
+    uint8_t config_value = 0;
+    uint8_t iface_number = IFACE;
+    uint8_t ep_out = EP_OUT;
+
+    int r = libusb_get_device_descriptor(dev, &desc);
+    if (r != 0) {
+        fprintf(stderr, "Could not read device descriptor: %s\n", libusb_error_name(r));
+        return;
+    }
+
+    r = libusb_open(dev, &h);
+
+    fprintf(stderr, "\nKnown supported cutter:\n");
+    fprintf(stderr, "Status: supported/tested VEVOR SK720T USB ID\n");
+    print_device_identity(dev, h, &desc);
+
+    if (r != 0) {
+        fprintf(stderr, "Open status: failed (%s)\n", libusb_error_name(r));
+    } else {
+        fprintf(stderr, "Open status: ok\n");
+    }
+
+    if (find_interface(dev, -1, IFACE, &config_value, &iface_number, &ep_out)) {
+        fprintf(stderr, "Configuration: %u\n", config_value);
+        fprintf(stderr, "Interface: %u\n", iface_number);
+        fprintf(stderr, "Detected bulk OUT endpoint: 0x%02x\n", ep_out);
+    } else {
+        fprintf(stderr, "Configuration: not found\n");
+        fprintf(stderr, "Interface: %d not found with a bulk OUT endpoint\n", IFACE);
+        fprintf(stderr, "Detected bulk OUT endpoint: not found\n");
+    }
+
+    print_kernel_driver_status(h, iface_number);
+
+    int kdriver = kernel_driver_state(h, iface_number);
+    if (r == 0 && config_value != 0 && iface_number == IFACE && ep_out == EP_OUT && kdriver == 0) {
+        fprintf(stderr, "Ready for libusb sending: yes\n");
+    } else if (r == 0 && config_value != 0 && iface_number == IFACE && ep_out == EP_OUT && kdriver == 1) {
+        fprintf(stderr, "Ready for libusb sending: yes, after detaching the kernel driver\n");
+    } else if (r != 0) {
+        fprintf(stderr, "Ready for libusb sending: no, device could not be opened\n");
+    } else if (config_value != 0 && iface_number == IFACE && ep_out == EP_OUT) {
+        fprintf(stderr, "Ready for libusb sending: unknown, kernel driver status unavailable\n");
+    } else {
+        fprintf(stderr, "Ready for libusb sending: no, expected interface/endpoint not found\n");
+    }
+
+    if (h) libusb_close(h);
+}
+
+static int print_likely_device(libusb_device *dev, int *printed_header) {
+    struct libusb_device_descriptor desc;
+    libusb_device_handle *h = NULL;
+    uint8_t config_value = 0;
+    uint8_t iface_number = 0;
+    uint8_t ep_out = 0;
+
+    int r = libusb_get_device_descriptor(dev, &desc);
+    if (r != 0) return 0;
+
+    if (!find_interface(dev, LIBUSB_CLASS_PRINTER, -1, &config_value, &iface_number, &ep_out)) {
+        return 0;
+    }
+
+    if (!*printed_header) {
+        fprintf(stderr, "\nLikely USB printer/cutter devices:\n");
+        *printed_header = 1;
+    }
+
+    r = libusb_open(dev, &h);
+
+    fprintf(stderr, "\n");
+    print_device_identity(dev, h, &desc);
+    if (r != 0) {
+        fprintf(stderr, "Open status: failed (%s)\n", libusb_error_name(r));
+    } else {
+        fprintf(stderr, "Open status: ok\n");
+    }
+    fprintf(stderr, "Configuration: %u\n", config_value);
+    fprintf(stderr, "Interface: %u\n", iface_number);
+    fprintf(stderr, "Bulk OUT endpoint: 0x%02x\n", ep_out);
+    print_kernel_driver_status(h, iface_number);
+
+    if (h) libusb_close(h);
+    return 1;
+}
+
 static int info_usb(void) {
     libusb_context *ctx = NULL;
-    libusb_device_handle *h = NULL;
-    libusb_device *dev = NULL;
-    struct libusb_device_descriptor desc;
+    libusb_device **devices = NULL;
+    int found_supported = 0;
+    int likely_count = 0;
+    int printed_likely_header = 0;
 
     int r = libusb_init(&ctx);
     if (r != 0) {
@@ -261,27 +464,48 @@ static int info_usb(void) {
         return 1;
     }
 
-    h = libusb_open_device_with_vid_pid(ctx, VID, PID);
-    if (!h) {
-        fprintf(stderr, "Vevor cutter not found: %04x:%04x\n", VID, PID);
+    fprintf(stderr, "vevor-cut USB device scan\n");
+    fprintf(stderr, "Known supported USB ID: %04x:%04x\n", VID, PID);
+
+    ssize_t count = libusb_get_device_list(ctx, &devices);
+    if (count < 0) {
+        fprintf(stderr, "Could not list USB devices: %s\n", libusb_error_name((int)count));
         libusb_exit(ctx);
         return 1;
     }
 
-    dev = libusb_get_device(h);
-    libusb_get_device_descriptor(dev, &desc);
+    for (ssize_t i = 0; i < count; i++) {
+        struct libusb_device_descriptor desc;
+        r = libusb_get_device_descriptor(devices[i], &desc);
+        if (r != 0) continue;
 
-    fprintf(stderr, "Vevor cutter found\n");
-    fprintf(stderr, "USB ID: %04x:%04x\n", desc.idVendor, desc.idProduct);
-    fprintf(stderr, "Bus: %u\n", libusb_get_bus_number(dev));
-    fprintf(stderr, "Address: %u\n", libusb_get_device_address(dev));
-    fprintf(stderr, "Interface: %d\n", IFACE);
-    fprintf(stderr, "Bulk OUT endpoint: 0x%02x\n", EP_OUT);
+        if (desc.idVendor == VID && desc.idProduct == PID) {
+            found_supported = 1;
+            print_supported_device(devices[i]);
+        }
+    }
 
-    int active = libusb_kernel_driver_active(h, IFACE);
-    fprintf(stderr, "Kernel driver attached: %s\n", active == 1 ? "yes, probably usblp" : "no");
+    for (ssize_t i = 0; i < count; i++) {
+        if (print_likely_device(devices[i], &printed_likely_header)) {
+            likely_count++;
+        }
+    }
 
-    libusb_close(h);
+    if (!found_supported && likely_count > 0) {
+        fprintf(stderr,
+            "\nNo known supported cutter was found.\n"
+            "\n"
+            "However, these USB printer-class devices may be compatible.\n"
+            "If your cutter appears here, open an issue and include this output plus `lsusb -v`.\n"
+        );
+    } else if (!found_supported && likely_count == 0) {
+        fprintf(stderr,
+            "\nNo supported or likely compatible USB cutter devices found.\n"
+            "Make sure the cutter is powered on and connected directly by USB.\n"
+        );
+    }
+
+    libusb_free_device_list(devices, 1);
     libusb_exit(ctx);
     return 0;
 }

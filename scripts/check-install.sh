@@ -7,7 +7,6 @@ echo "== Repo =="
 test -d "$ROOT/vevor-cut/src"
 test -d "$ROOT/scripts"
 test -d "$ROOT/test-svg"
-test -d "$ROOT/calibration"
 echo "OK repo folders"
 
 echo

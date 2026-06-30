@@ -6,7 +6,7 @@ cd "$ROOT"
 
 echo "== Installing system dependencies =="
 sudo apt update
-sudo apt install -y build-essential libusb-1.0-0-dev git
+sudo apt install -y build-essential libusb-1.0-0-dev git usbutils
 
 echo
 echo "== Setting up Inkcut =="
@@ -36,7 +36,7 @@ echo
 echo "Install complete."
 echo "Power-cycle/replug the cutter if needed."
 echo "Run Inkcut with:"
-echo "  ~/bin/inkcut"
+echo "  $ROOT/.venv-inkcut/bin/inkcut"
 echo
 echo "Recommended first calibration:"
 echo "  Inkcut blade offset: 0.28 mm"

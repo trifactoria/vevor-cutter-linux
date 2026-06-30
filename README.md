@@ -1,389 +1,325 @@
 # VEVOR Linux Cutter
 
-> **Making inexpensive HPGL vinyl cutters plug-and-play on Linux.**
+Linux setup notes and helper tools for driving a VEVOR SK720T USB vinyl cutter from Inkcut/HPGL.
 
-`vevor-linux-cutter` is an open-source toolkit for running inexpensive HPGL-compatible USB vinyl cutters on Linux without fighting Python dependency issues, USB printer drivers, or confusing cutter setup.
+This repository is practical rather than polished: it contains a small native USB HPGL sender, setup scripts for an Inkcut virtual environment, udev rule generation for the cutter USB ID, and a patch script that adds a `VEVOR USB` transport to the local Inkcut install.
 
-The project currently targets the **VEVOR SK720T** but is being designed so the calibration tools and Inkcut improvements can be used with **any HPGL-compatible cutter**.
+The code currently hard-codes the tested cutter USB ID:
 
----
+```text
+VID:PID 0483:5750
+```
 
-# Current Status
+That ID is listed in [config/cutters.conf](config/cutters.conf). Other HPGL cutters may work conceptually, but this repository should not be treated as a generic cutter package yet.
 
-**This project is actively under development.**
+## What Is Included
 
-Current working features:
+- `vevor-cut`: a C program that sends HPGL directly to the cutter with `libusb`.
+- Inkcut setup: scripts that create `.venv-inkcut` and install `inkcut==2.1.7`.
+- Inkcut transport patch: a local patch that adds a `VEVOR USB` connection option which spools HPGL to a temp file and runs `vevor-cut`.
+- udev rule setup: installs permissions for the USB IDs in `config/cutters.conf`.
+- Test SVGs: simple geometry and blade/detail test files under `test-svg/`.
 
-- ✅ Native USB communication using libusb
-- ✅ No `/dev/usb/lp*` printer device required
-- ✅ Inkcut 2.1.7 development environment
-- ✅ HPGL validation
-- ✅ HPGL repair
-- ✅ HPGL debugging
-- ✅ Built-in cutter test mode
-- ✅ Automatic return-to-origin handling
-- ✅ USB diagnostics
-- ✅ Setup and verification scripts
-- ✅ SVG calibration files
+## Requirements
 
-Current work in progress:
+The scripts are written for apt-based Linux systems and were developed on Ubuntu. They assume:
 
-- Inkcut transport integration
-- Generic cutter calibration wizard
-- Automatic X/Y scaling calibration
-- AppImage packaging
-- Simplified installer
+- `bash`
+- `sudo`
+- `gcc`/build tools
+- `libusb-1.0` development headers
+- `usbutils` for `lsusb`
+- `uv` for creating the Inkcut Python environment
 
----
+Install the system packages:
 
-# Screenshots
+```bash
+sudo apt update
+sudo apt install -y build-essential libusb-1.0-0-dev git usbutils
+```
 
-| Blade Offset Test | Device Connection |
-|-------------------|-------------------|
-| ![](screenshots/02-blade-offset-basic-test-svg.png) | ![](screenshots/configure-device-connection.png) |
+Install `uv` if it is not already available:
 
-| Device Settings | Protocol Settings |
-|-----------------|-------------------|
-| ![](screenshots/configure-device-general.png) | ![](screenshots/configure-device-protocol.png) |
+```bash
+command -v uv || curl -LsSf https://astral.sh/uv/install.sh | sh
+```
 
----
+If the `uv` installer updates your shell startup files, open a new shell or source the file it prints before continuing.
 
-# Quick Start
+## Quick Start
 
 Clone the repository:
 
 ```bash
 git clone https://github.com/YOUR_USERNAME/vevor-linux-cutter.git
-
 cd vevor-linux-cutter
 ```
 
-Install the dependencies and patches for inkcut (this is a simple script that calls other scripts, it's somewhat ubuntu 26.04 specific):
+Run the all-in-one setup script:
+
 ```bash
 ./scripts/install.sh
 ```
 
-Verify the installation:
+That script:
+
+1. Installs apt dependencies.
+2. Creates `.venv-inkcut` with Python 3.12.
+3. Installs Inkcut 2.1.7 and PyQt5.
+4. Builds and installs `vevor-cut` to `$HOME/.local/bin/vevor-cut`.
+5. Installs udev rules from `config/cutters.conf`.
+6. Patches the local Inkcut environment with the `VEVOR USB` transport.
+7. Regenerates the test SVGs.
+8. Runs the install check script.
+
+After udev rules are installed, unplug/replug or power-cycle the cutter.
+
+Verify the setup:
 
 ```bash
 ./scripts/check-install.sh
 ```
 
-You should see:
+The final line should be:
 
-```
+```text
 All basic checks completed.
 ```
 
-Launch Inkcut:
+## Build Only
+
+To build just the C sender:
 
 ```bash
-source .venv-inkcut/bin/activate
-
-inkcut
+./scripts/build-vevor-cut.sh
 ```
 
----
-
-# Repository Layout
-
-```
-config/
-    udev configuration
-
-inkcut-patches/
-    Inkcut modifications
-
-scripts/
-    installation, build and verification scripts
-
-test-svg/
-    SVG calibration and blade-offset tests
-
-vevor-cut/
-    Native USB HPGL sender written in C
-
-screenshots/
-    Images used in this README
-```
-
----
-
-# How It Works
-
-Current workflow:
-
-```
-Inkscape
-
-      ↓
-
-Inkcut
-
-      ↓
-
-Save HPGL
-
-      ↓
-
-vevor-cut
-
-      ↓
-
-USB
-
-      ↓
-
-Cutter
-```
-
-Currently Inkcut saves HPGL to disk.
-
-`vevor-cut` then validates, repairs if necessary, and sends the job directly to the cutter over USB.
-
-The long-term goal is to eliminate the "Save to File" step and have Inkcut send directly through `vevor-cut`.
-
----
-
-# Using vevor-cut
-
-## Test USB Communication
-
-Draw a 1/4" square at the machine origin.
+Equivalent manual command:
 
 ```bash
-vevor-cut --test
+gcc -O2 -Wall vevor-cut/src/vevor-cut.c -o vevor-cut/vevor-cut -lusb-1.0
+mkdir -p "$HOME/.local/bin"
+cp vevor-cut/vevor-cut "$HOME/.local/bin/vevor-cut"
 ```
 
----
+Make sure `$HOME/.local/bin` is in your `PATH` if you want to run `vevor-cut` without the full path.
 
-## Send an HPGL File
+## Inkcut Setup
 
-```bash
-vevor-cut my-job.hpgl
-```
-
----
-
-## Preview Without Sending
-
-```bash
-vevor-cut --dry-run my-job.hpgl
-```
-
----
-
-## Show HPGL Repairs
-
-```bash
-vevor-cut --debug my-job.hpgl
-```
-
-Displays:
-
-- startup commands added
-- repaired commands
-- shutdown commands added
-- final payload size
-
----
-
-## Repair a File
-
-```bash
-vevor-cut --fix broken.hpgl
-```
-
-Creates:
-
-```
-broken-fixed.hpgl
-```
-
----
-
-## Display USB Information
-
-```bash
-vevor-cut --info
-```
-
-Displays:
-
-- USB VID/PID
-- endpoint information
-- kernel driver state
-- interface information
-
----
-
-## Verbose Mode
-
-```bash
-vevor-cut --verbose my-job.hpgl
-```
-
-Prints every HPGL command as it is transmitted.
-
----
-
-# Included Test Files
-
-The repository currently contains SVG calibration files for:
-
-- blade offset
-- small lettering
-- tiny details
-- basic geometry
-
-Open these directly in Inkcut and send them to the cutter to verify calibration.
-
----
-
-# Troubleshooting
-
-## Cutter Not Found
-
-Run:
-
-```bash
-vevor-cut --info
-```
-
-Verify:
-
-- Cutter is powered on
-- USB cable is connected
-- Correct USB VID/PID is detected
-
----
-
-## Permission Denied
-
-If
-
-```
-sudo vevor-cut --test
-```
-
-works but
-
-```
-vevor-cut --test
-```
-
-does not, your udev rules are not installed correctly.
-
-Run the setup script again or reload the rules.
-
----
-
-## Inkcut Will Not Start
-
-Activate the environment:
-
-```bash
-source .venv-inkcut/bin/activate
-```
-
-Then run:
-
-```bash
-inkcut
-```
-
-If Qt is missing:
+To set up only Inkcut:
 
 ```bash
 ./scripts/setup-inkcut.sh
 ```
 
----
+Run Inkcut with:
 
-## Cutter Does Not Return to Origin
+```bash
+.venv-inkcut/bin/inkcut
+```
 
-Run:
+To apply only the local VEVOR transport patch:
+
+```bash
+./scripts/patch-inkcut-vevor-transport.sh
+```
+
+Restart Inkcut after patching. In the device connection settings, choose `VEVOR USB`. The transport writes HPGL to a temporary spool file and then runs:
+
+```bash
+vevor-cut --force /path/to/spooled-file.hpgl
+```
+
+By default the patched transport keeps the spooled HPGL file. You can change the command, extra arguments, spool directory, and keep-file option in the transport settings.
+
+## udev Setup
+
+To install only the USB permission rules:
+
+```bash
+./scripts/setup-udev.sh
+```
+
+This writes:
+
+```text
+/etc/udev/rules.d/99-vevor-linux-cutter.rules
+```
+
+The generated rules are based on `config/cutters.conf`.
+
+Check whether the cutter is visible on USB:
+
+```bash
+lsusb | grep -i '0483:5750'
+```
+
+## Using vevor-cut
+
+Display USB information:
+
+```bash
+vevor-cut --info
+```
+
+This scans USB devices and reports the known supported cutter ID, plus any likely USB printer-class cutter devices. The output includes VID:PID, bus/address, manufacturer/product strings when available, interface, detected bulk OUT endpoint, kernel driver status, and whether the known device looks ready for libusb sending.
+
+Cut a built-in 1/4 inch square at the current origin:
+
+```bash
+vevor-cut --test
+```
+
+Send an HPGL file:
+
+```bash
+vevor-cut file.hpgl
+```
+
+Preview validation and payload size without sending:
+
+```bash
+vevor-cut --dry-run file.hpgl
+```
+
+Show the startup/trailer commands that would be added:
 
 ```bash
 vevor-cut --debug file.hpgl
 ```
 
-Verify that the output shows a return-to-origin trailer being appended.
+Write a repaired HPGL payload to a new file:
 
----
+```bash
+vevor-cut --fix input.hpgl
+```
 
-## Blade Cuts Are Uneven
+That writes `input-fixed.hpgl`. You can also choose the output path:
 
-Things to check:
+```bash
+vevor-cut --fix input.hpgl output.hpgl
+```
 
-- Blade offset
-- Blade depth
-- Cutting speed
-- Blade holder play
-- Blade quality
+Skip interactive safety prompts:
 
-The included blade-offset SVG is intended for dialing these settings in.
+```bash
+vevor-cut --force file.hpgl
+```
 
----
+Print transmitted bytes while sending:
 
-# Development Roadmap
+```bash
+vevor-cut --verbose file.hpgl
+```
 
-## Inkcut Integration
+`vevor-cut` performs only simple HPGL checks and wrapping:
 
-- Replace "Save to File" with direct `vevor-cut` transport
-- Native VEVOR USB transport
-- Automatic USB detection
+- warns if the file does not start with `IN;` or the program's known startup prelude
+- warns if the file does not contain both `PU` and `PD`
+- warns if no `PU0,0;` appears near the end
+- strips trailing `IN;` and `SP0;` before appending its return-to-origin trailer
+- sends the final payload over USB endpoint `0x02` in 16-byte chunks
 
----
+It does not parse or fully validate all HPGL.
 
-## Calibration
+## Test SVGs
 
-Generic calibration tools for **all HPGL cutters**, including:
+The `test-svg/` directory contains simple files for communication and cutter calibration checks:
 
-- One-click calibration cut
-- Automatic X/Y scaling correction
-- Blade-offset wizard
-- Dimensional accuracy tests
-- Material profiles
+- `01-quarter-inch-square.svg`
+- `02-blade-offset-basic.svg`
+- `03-tiny-detail-test.svg`
 
-The goal is for a user to measure one calibration sheet and have Inkcut automatically compensate for dimensional error without manually resizing jobs.
+Regenerate them with:
 
----
+```bash
+./scripts/generate-test-svgs.py
+```
 
-## Packaging
+Open these in Inkcut and use conservative cutter settings for the first cuts.
 
-Planned distribution methods:
+## Repository Layout
 
-- AppImage
-- Docker development environment
-- One-command installer
-- Pre-built releases
+```text
+config/
+  USB cutter ID list used by setup-udev.sh
 
----
+scripts/
+  setup, build, patch, check, and test-SVG generation scripts
 
-# Contributing
+test-svg/
+  generated SVG test files
 
-Contributions are welcome.
+vevor-cut/src/
+  C source for the native USB HPGL sender
 
-Useful contributions include:
+screenshots/
+  images used by this README
 
-- Additional cutter support
-- Inkcut improvements
-- Calibration tooling
-- HPGL protocol improvements
-- Documentation
-- Linux packaging
+inkcut-patches/
+  currently only a placeholder; the active patch is generated by scripts/patch-inkcut-vevor-transport.sh
+```
 
-If reporting a bug, please include:
+## Troubleshooting
 
-- Linux distribution
-- Cutter model
-- USB VID/PID
+The tested VEVOR SK720T appears as:
+
+```text
+0483:5750
+```
+
+Those numbers are the USB vendor ID and product ID, usually written as `VID:PID`. Other VEVOR models or hardware revisions may use different IDs.
+
+If `vevor-cut --info` cannot find a known supported cutter, check that the cutter is powered on and connected directly by USB. Then collect USB diagnostics:
+
+```bash
+vevor-cut --info
+lsusb
+lsusb -v
+```
+
+If your cutter appears under `Likely USB printer/cutter devices`, it may be compatible even if its VID:PID is not supported by this project yet.
+
+If `sudo vevor-cut --test` works but `vevor-cut --test` fails, reinstall the udev rules:
+
+```bash
+./scripts/setup-udev.sh
+```
+
+Then unplug/replug or power-cycle the cutter.
+
+If Inkcut does not start, recreate the local Inkcut environment:
+
+```bash
+./scripts/setup-inkcut.sh
+```
+
+If Inkcut does not show `VEVOR USB`, rerun the patch script and restart Inkcut:
+
+```bash
+./scripts/patch-inkcut-vevor-transport.sh
+```
+
+If the cutter does not return to origin, inspect the generated payload:
+
+```bash
+vevor-cut --debug file.hpgl
+```
+
+## Adding Support for Another Cutter
+
+Open an issue with:
+
+- cutter model
 - `vevor-cut --info` output
-- Sample HPGL if applicable
+- `lsusb` output
+- `lsusb -v` output for the device
+- sample HPGL if available
 
----
+## Status
 
-# License
+This is an experimental project for one tested USB cutter model. The direct USB sender and local Inkcut transport patch exist and are usable, but packaging, broader cutter support, and calibration automation are not implemented.
 
-GPL v3
+## License
+
+GPL v3. See [LICENSE](LICENSE).
