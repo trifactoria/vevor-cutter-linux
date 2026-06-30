@@ -51,7 +51,7 @@ If the `uv` installer updates your shell startup files, open a new shell or sour
 Clone the repository:
 
 ```bash
-git clone https://github.com/YOUR_USERNAME/vevor-linux-cutter.git
+git clone https://github.com/trifactoria/vevor-linux-cutter.git
 cd vevor-linux-cutter
 ```
 
