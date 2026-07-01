@@ -25,6 +25,14 @@ echo "== Patching Inkcut VEVOR transport =="
 ./scripts/patch-inkcut-vevor-transport.sh
 
 echo
+echo "== Patching Inkcut calibration command =="
+./scripts/patch-inkcut-calibration.sh
+
+echo
+echo "== Generating coarse calibration job =="
+./scripts/generate-calibration-sheets.py
+
+echo
 echo "== Generating test SVGs =="
 ./scripts/generate-test-svgs.py
 

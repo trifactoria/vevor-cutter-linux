@@ -15,6 +15,143 @@ test -x "$ROOT/.venv-inkcut/bin/inkcut"
 "$ROOT/.venv-inkcut/bin/python" -c "import inkcut; print('OK inkcut:', inkcut.__file__)"
 
 echo
+echo "== Calibration =="
+test -x "$ROOT/scripts/generate-calibration-sheets.py"
+test -x "$ROOT/scripts/patch-inkcut-calibration.sh"
+mapfile -t calibration_files < <(
+  find "$ROOT/calibration-svg" -maxdepth 1 -type f -name '*.svg' -printf '%f\n' | sort
+)
+for calibration_file in "${calibration_files[@]}"; do
+  [[ "$calibration_file" == "calibrate-cut1.svg" ]] \
+    || [[ "$calibration_file" == "calibrate-cut2.svg" ]]
+done
+[[ " ${calibration_files[*]} " == *" calibrate-cut1.svg "* ]]
+for calibration_svg in "$ROOT"/calibration-svg/*.svg; do
+  ! grep -Eq '<(text|tspan)([[:space:]]|>)' "$calibration_svg"
+done
+test -f "$ROOT/calibration-hpgl/calibrate-cut1.hpgl"
+for module in \
+  calibration.py \
+  calibration_controller.py \
+  calibration_math.py \
+  calibration_settings.py \
+  calibration_state.py \
+  calibration_wizard.py
+do
+  test -f \
+    "$ROOT/.venv-inkcut/lib/python3.12/site-packages/inkcut/device/$module"
+done
+grep -q "id = 'inkcut.device.calibrate'" \
+  "$ROOT/.venv-inkcut/lib/python3.12/site-packages/inkcut/device/manifest.enaml"
+grep -q "command = 'inkcut.device.calibrate'" \
+  "$ROOT/.venv-inkcut/lib/python3.12/site-packages/inkcut/device/manifest.enaml"
+QT_QPA_PLATFORM=offscreen "$ROOT/.venv-inkcut/bin/python" - "$ROOT" <<'PY'
+import sys
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+from enaml.qt import QtWidgets
+from inkcut.core.svg import QtSvgDoc
+from inkcut.device.calibration import BLADE_OFFSETS_MM, OVERCUTS_MM
+from inkcut.device.calibration_math import (
+    calculate_scale,
+    combine_scale,
+    refined_values,
+    resolve_cell,
+)
+from inkcut.device.calibration_state import CalibrationPass
+from inkcut.device.calibration_wizard import (
+    CalibrationWizard,
+    qt_parent_from_workbench_window,
+)
+from inkcut.device.plugin import DevicePlugin
+
+root = Path(sys.argv[1])
+path = root / "calibration-svg" / "calibrate-cut1.svg"
+bounds = QtSvgDoc(str(path)).boundingRect()
+mm_per_px = 1 / 3.5433070866
+width_mm = bounds.width() * mm_per_px
+height_mm = bounds.height() * mm_per_px
+if abs(width_mm - 100) > 1e-6 or abs(height_mm - 100) > 1e-6:
+    raise SystemExit(
+        f"Calibration SVG parsed at {width_mm:.6f} mm x {height_mm:.6f} mm"
+    )
+
+xml = ET.parse(path).getroot()
+ns = {"svg": "http://www.w3.org/2000/svg"}
+cells = xml.findall(".//svg:path[@data-blade-offset-mm]", ns)
+if len(cells) != 25:
+    raise SystemExit(f"Expected 25 calibration cells, found {len(cells)}")
+if BLADE_OFFSETS_MM != (0.15, 0.20, 0.25, 0.30, 0.35):
+    raise SystemExit("Unexpected blade-offset row mapping")
+if OVERCUTS_MM != (0.00, 0.10, 0.20, 0.30, 0.40):
+    raise SystemExit("Unexpected overcut column mapping")
+for index, expected in enumerate((23, 41, 59, 77), start=1):
+    if xml.find(f".//svg:path[@id='grid-column-{index}']", ns) is None:
+        raise SystemExit(f"Missing grid column at {expected} mm")
+    if xml.find(f".//svg:path[@id='grid-row-{index}']", ns) is None:
+        raise SystemExit(f"Missing grid row at {expected} mm")
+
+x_marker = xml.find(".//svg:path[@id='x-axis-marker']", ns)
+y_marker = xml.find(".//svg:path[@id='y-axis-marker']", ns)
+if not x_marker.get("d").startswith("M 96.2 48.5"):
+    raise SystemExit("X marker is not on Inkcut's vertical/material-feed edge")
+if not y_marker.get("d").startswith("M 48.5 0.8"):
+    raise SystemExit("Y marker is not on Inkcut's horizontal/carriage edge")
+
+hpgl = (root / "calibration-hpgl" / "calibrate-cut1.hpgl").read_text()
+if not hpgl.startswith("IN;") or "PU0,0;" not in hpgl:
+    raise SystemExit("Cut 1 HPGL is incomplete")
+
+if round(calculate_scale(101.5) * 100, 2) != 98.52:
+    raise SystemExit("Calibration scale calculation failed")
+selection = resolve_cell(2, 2, BLADE_OFFSETS_MM, OVERCUTS_MM)
+if selection.blade_offset != 0.25 or selection.overcut != 0.20:
+    raise SystemExit("Calibration cell resolution failed")
+if refined_values(0.25, 0.01) != (0.23, 0.24, 0.25, 0.26, 0.27):
+    raise SystemExit("Blade-offset refinement calculation failed")
+if refined_values(0.20, 0.02) != (0.16, 0.18, 0.20, 0.22, 0.24):
+    raise SystemExit("Overcut refinement calculation failed")
+if round(combine_scale(100 / 101.5, 100.4), 8) != round(
+    (100 / 101.5) * (100 / 100.4), 8
+):
+    raise SystemExit("Combined scale calculation failed")
+required_pass_fields = {
+    "pass_number", "offset_values", "overcut_values",
+    "applied_x_scale", "applied_y_scale", "measured_x", "measured_y",
+    "selected_row", "selected_col",
+}
+if not required_pass_fields <= CalibrationPass.__dataclass_fields__.keys():
+    raise SystemExit("Calibration pass state is incomplete")
+if not DevicePlugin.members()["calibration"].metadata.get("config"):
+    raise SystemExit("Calibration settings are not persisted by Inkcut")
+if CalibrationWizard is None:
+    raise SystemExit("Calibration wizard could not be imported")
+
+app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+qt_widget = QtWidgets.QWidget()
+
+class Proxy:
+    widget = qt_widget
+
+class WorkbenchWindow:
+    proxy = Proxy()
+
+class UnresolvedWorkbenchWindow:
+    proxy = None
+
+if qt_parent_from_workbench_window(WorkbenchWindow()) is not qt_widget:
+    raise SystemExit("Calibration wizard did not resolve the Qt parent")
+if qt_parent_from_workbench_window(UnresolvedWorkbenchWindow()) is not None:
+    raise SystemExit("Calibration wizard parent fallback is not None")
+
+print(
+    "OK calibration: wizard, persistence, live math, 5x5 SVG, "
+    "preprocessed HPGL"
+)
+PY
+
+echo
 echo "== vevor-cut source =="
 test -f "$ROOT/vevor-cut/src/vevor-cut.c"
 echo "OK source exists"
