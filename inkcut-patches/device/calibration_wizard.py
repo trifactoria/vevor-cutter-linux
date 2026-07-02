@@ -1,4 +1,4 @@
-"""Qt wizard for Inkcut's complete two-cut calibration workflow."""
+"""Qt wizard for Inkcut's profile-aware three-cut calibration workflow."""
 
 from __future__ import annotations
 
@@ -17,41 +17,153 @@ def _heading(text: str) -> QtWidgets.QLabel:
     return label
 
 
-def _axis_note() -> QtWidgets.QLabel:
+def _graphics_note() -> QtWidgets.QLabel:
     label = QtWidgets.QLabel(
-        "<b>Inkcut axes:</b><br>"
-        "X = material feed, vertical in preview.<br>"
-        "Y = carriage travel, horizontal in preview."
+        "<b>Measurements use normal graphics coordinates:</b><br>"
+        "Width is X (horizontal). Height is Y (vertical)."
     )
     label.setWordWrap(True)
     return label
 
 
-class IntroPage(QtWidgets.QWizardPage):
-    def __init__(self, parent=None):
+class ProfilePage(QtWidgets.QWizardPage):
+    def __init__(self, controller: CalibrationController, parent=None):
         super().__init__(parent)
-        self.setTitle("Inkcut Calibration")
+        self.controller = controller
+        self.setTitle("Calibration Profile")
         self.setSubTitle(
-            "This wizard calibrates blade offset, overcut, and X/Y scale "
-            "using two test cuts."
+            "Choose an existing machine/tool/material profile or create one."
         )
         layout = QtWidgets.QVBoxLayout(self)
-        layout.addWidget(
-            QtWidgets.QLabel(
-                "The wizard will guide you through:<br><br>"
-                "• A coarse calibration cut<br>"
-                "• X/Y measurement<br>"
-                "• Best-V selection<br>"
-                "• A refined calibration cut<br>"
-                "• Final measurement and settings"
-            )
+        intro = QtWidgets.QLabel(
+            "This wizard calibrates X/Y scale, blade offset, and overcut "
+            "using three test cuts. Pen profiles calibrate scale only."
         )
-        layout.addSpacing(18)
-        layout.addWidget(_axis_note())
+        intro.setWordWrap(True)
+        layout.addWidget(intro)
+        form = QtWidgets.QFormLayout()
+        self.profile_combo = QtWidgets.QComboBox()
+        form.addRow("Profile", self.profile_combo)
+        self.name = QtWidgets.QLineEdit()
+        form.addRow("Profile name", self.name)
+        self.tool_type = QtWidgets.QComboBox()
+        self.tool_type.addItem("Blade", "blade")
+        self.tool_type.addItem("Pen", "pen")
+        self.tool_type.addItem("Other", "other")
+        form.addRow("Tool type", self.tool_type)
+        self.material = QtWidgets.QLineEdit()
+        form.addRow("Material", self.material)
+        self.tool_notes = QtWidgets.QLineEdit()
+        form.addRow("Blade/tool notes", self.tool_notes)
+        layout.addLayout(form)
+        self.reset_button = QtWidgets.QPushButton("Reset Active Profile")
+        self.reset_button.setToolTip(
+            "Reset blade offset, overcut, X scale, and Y scale to defaults."
+        )
+        layout.addWidget(self.reset_button)
+        self.status = QtWidgets.QLabel()
+        self.status.setWordWrap(True)
+        layout.addWidget(self.status)
         layout.addStretch(1)
+
+        self.profile_combo.currentIndexChanged.connect(self._profile_changed)
+        self.name.textChanged.connect(self.completeChanged.emit)
+        self.reset_button.clicked.connect(self._reset)
+        self._load_profiles()
+
+    def _load_profiles(self, select_id: str | None = None):
+        active_id = select_id or self.controller.source_profile_id
+        self.profile_combo.blockSignals(True)
+        self.profile_combo.clear()
+        for profile in self.controller.profiles:
+            label = profile.name
+            if profile.material:
+                label += f" — {profile.material}"
+            self.profile_combo.addItem(label, profile.profile_id)
+        self.profile_combo.addItem("Create New Profile…", "")
+        index = self.profile_combo.findData(active_id)
+        self.profile_combo.setCurrentIndex(index if index >= 0 else 0)
+        self.profile_combo.blockSignals(False)
+        self._profile_changed(self.profile_combo.currentIndex())
+
+    def _profile_changed(self, index: int):
+        profile_id = self.profile_combo.itemData(index)
+        profile = next(
+            (
+                item
+                for item in self.controller.profiles
+                if item.profile_id == profile_id
+            ),
+            None,
+        )
+        if profile is None:
+            self.name.clear()
+            self.tool_type.setCurrentIndex(0)
+            self.material.clear()
+            self.tool_notes.clear()
+            self.reset_button.setEnabled(False)
+        else:
+            self.name.setText(profile.name)
+            tool_index = self.tool_type.findData(profile.tool_type)
+            self.tool_type.setCurrentIndex(max(0, tool_index))
+            self.material.setText(profile.material)
+            self.tool_notes.setText(profile.blade_type_or_notes)
+            self.reset_button.setEnabled(True)
+        self.status.clear()
+        self.completeChanged.emit()
+
+    def isComplete(self):
+        return bool(self.name.text().strip())
+
+    def validatePage(self):
+        try:
+            self.controller.configure_profile(
+                self.profile_combo.currentData() or None,
+                name=self.name.text(),
+                tool_type=self.tool_type.currentData(),
+                material=self.material.text(),
+                blade_type_or_notes=self.tool_notes.text(),
+            )
+        except Exception as error:
+            QtWidgets.QMessageBox.critical(
+                self,
+                "Could not use calibration profile",
+                str(error),
+            )
+            return False
+        return True
+
+    def _reset(self):
+        profile_id = self.profile_combo.currentData()
+        if not profile_id:
+            return
+        result = QtWidgets.QMessageBox.question(
+            self,
+            "Reset calibration profile",
+            "Reset blade offset, overcut, X scale, and Y scale for this "
+            "profile?",
+        )
+        if result != QtWidgets.QMessageBox.Yes:
+            return
+        try:
+            profile = self.controller.reset_active_profile(profile_id)
+            self._load_profiles(profile.profile_id)
+            self.status.setText("The active profile was reset to defaults.")
+        except Exception as error:
+            QtWidgets.QMessageBox.critical(
+                self,
+                "Could not reset calibration profile",
+                str(error),
+            )
 
 
 class CutPage(QtWidgets.QWizardPage):
+    TITLES = {
+        1: "Cut 1: Coarse Blade Offset + Scale",
+        2: "Cut 2: Overcut Sweep + Scale Verification",
+        3: "Cut 3: Fine Tune / Verification",
+    }
+
     def __init__(
         self,
         controller: CalibrationController,
@@ -61,20 +173,18 @@ class CutPage(QtWidgets.QWizardPage):
         super().__init__(parent)
         self.controller = controller
         self.pass_number = pass_number
-        name = "Coarse Calibration" if pass_number == 1 else "Refined Calibration"
-        self.setTitle(f"Cut {pass_number}: {name}")
-        self.setSubTitle(
-            "Rows are Blade Offset. Columns are Overcut. "
-            "The cut opens automatically in Inkcut preview."
-        )
+        self.setTitle(self.TITLES[pass_number])
 
         layout = QtWidgets.QVBoxLayout(self)
-        layout.addWidget(_axis_note())
+        layout.addWidget(_graphics_note())
+        self.explanation = QtWidgets.QLabel()
+        self.explanation.setWordWrap(True)
+        layout.addWidget(self.explanation)
         self.matrix = QtWidgets.QGridLayout()
         layout.addLayout(self.matrix)
         geometry_note = QtWidgets.QLabel(
-            "The cut contains a 100 mm outer box, 5×5 grid of 18 mm "
-            "cells, axis markers, and one centered V per cell."
+            "The cut has a 100 mm × 100 mm measurement box and a 5×5 "
+            "grid of simple, text-free vector test cells."
         )
         geometry_note.setWordWrap(True)
         layout.addWidget(geometry_note)
@@ -86,8 +196,8 @@ class CutPage(QtWidgets.QWizardPage):
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
         send_note = QtWidgets.QLabel(
-            "This uses Inkcut's normal send and approval flow. "
-            "The cutter will not start without that confirmation."
+            "This opens Inkcut's normal send and approval flow. "
+            "The cut is never sent silently."
         )
         send_note.setWordWrap(True)
         layout.addWidget(send_note)
@@ -100,25 +210,75 @@ class CutPage(QtWidgets.QWizardPage):
             if item.widget() is not None:
                 item.widget().deleteLater()
         cut = self.controller.cut(self.pass_number)
-        corner = QtWidgets.QLabel("Blade Offset ↓\nOvercut →")
+        pen = not self.controller.uses_blade_calibration
+        if pen:
+            corner_text = "Scale\ncheck"
+            column_labels = [str(index) for index in range(1, 6)]
+            row_labels = [str(index) for index in range(1, 6)]
+            cell_text = "◇"
+        elif self.pass_number == 1:
+            corner_text = "Offset ↓\nRepeat →"
+            column_labels = [str(index) for index in range(1, 6)]
+            row_labels = [f"{value:.2f}" for value in cut.offset_values]
+            cell_text = "V"
+        elif self.pass_number == 2:
+            corner_text = "Repeat ↓\nOvercut →"
+            column_labels = [f"{value:.2f}" for value in cut.overcut_values]
+            row_labels = [str(index) for index in range(1, 6)]
+            cell_text = "◇"
+        else:
+            corner_text = "Offset ↓\nOvercut →"
+            column_labels = [f"{value:.2f}" for value in cut.overcut_values]
+            row_labels = [f"{value:.2f}" for value in cut.offset_values]
+            cell_text = "V◇"
+
+        corner = QtWidgets.QLabel(corner_text)
         corner.setAlignment(QtCore.Qt.AlignCenter)
         self.matrix.addWidget(corner, 0, 0)
-        for column, value in enumerate(cut.overcut_values, start=1):
-            label = QtWidgets.QLabel(f"{value:.2f} mm")
+        for column, text in enumerate(column_labels, start=1):
+            label = QtWidgets.QLabel(text)
             label.setAlignment(QtCore.Qt.AlignCenter)
             self.matrix.addWidget(label, 0, column)
-        for row, offset in enumerate(cut.offset_values, start=1):
-            label = QtWidgets.QLabel(f"{offset:.2f} mm")
+        for row, text in enumerate(row_labels, start=1):
+            label = QtWidgets.QLabel(text)
             label.setAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
             self.matrix.addWidget(label, row, 0)
-            for column in range(1, len(cut.overcut_values) + 1):
-                cell = QtWidgets.QLabel("V")
+            for column in range(1, 6):
+                cell = QtWidgets.QLabel(cell_text)
                 cell.setAlignment(QtCore.Qt.AlignCenter)
                 cell.setFrameShape(QtWidgets.QFrame.Box)
-                cell.setMinimumSize(46, 38)
+                cell.setMinimumSize(46, 34)
                 self.matrix.addWidget(cell, row, column)
 
     def initializePage(self):
+        pen = not self.controller.uses_blade_calibration
+        if pen:
+            self.setTitle(f"Cut {self.pass_number}: Scale Verification")
+            self.setSubTitle(
+                "Pen profiles skip blade offset and overcut calibration."
+            )
+            self.explanation.setText(
+                "This pass verifies and refines width/X and height/Y scale."
+            )
+        else:
+            self.setTitle(self.TITLES[self.pass_number])
+            messages = {
+                1: (
+                    "Rows sweep blade offset. The five columns repeat each "
+                    "offset with overcut held at 0.05 mm."
+                ),
+                2: (
+                    "Columns sweep overcut. Blade offset stays fixed at the "
+                    "Cut 1 selection. Judge smooth release while weeding."
+                ),
+                3: (
+                    "Rows and columns make small variations around the Cut 1 "
+                    "blade offset and Cut 2 overcut selections."
+                ),
+            }
+            self.setSubTitle(messages[self.pass_number])
+            self.explanation.setText(messages[self.pass_number])
+
         self.status.setText("Generating and opening the calibration cut…")
         QtWidgets.QApplication.processEvents()
         try:
@@ -145,7 +305,7 @@ class CutPage(QtWidgets.QWizardPage):
     def _send(self):
         try:
             self.controller.send_cut(self.pass_number)
-            self.status.setText("Inkcut's send flow was opened.")
+            self.status.setText("Inkcut's normal send flow was opened.")
         except Exception as error:
             QtWidgets.QMessageBox.critical(
                 self,
@@ -165,52 +325,57 @@ class MeasurementPage(QtWidgets.QWizardPage):
         self.controller = controller
         self.pass_number = pass_number
         self.setTitle(f"Measure Cut {pass_number}")
-        self.setSubTitle("Measure the outer box along Inkcut's X and Y axes.")
+        self.setSubTitle("Measure the outer box's width and height.")
 
         layout = QtWidgets.QVBoxLayout(self)
-        layout.addWidget(_axis_note())
+        layout.addWidget(_graphics_note())
         form = QtWidgets.QFormLayout()
-
-        form.addRow("Expected X", QtWidgets.QLabel(f"{EXPECTED_SIZE_MM:.2f} mm"))
-        self.measured_x = QtWidgets.QLineEdit()
-        self.measured_x.setPlaceholderText("Measured material-feed distance")
-        form.addRow("Measured X", self.measured_x)
-        self.x_result = QtWidgets.QLabel("100 / measured X = —")
-        form.addRow("X Scale", self.x_result)
+        form.addRow(
+            "Expected Width",
+            QtWidgets.QLabel(f"{EXPECTED_SIZE_MM:.2f} mm"),
+        )
+        self.measured_width = QtWidgets.QLineEdit()
+        self.measured_width.setPlaceholderText("Measured horizontal width")
+        form.addRow("Measured Width", self.measured_width)
+        self.x_result = QtWidgets.QLabel("100 / measured width = —")
+        form.addRow("X Scale (width)", self.x_result)
         self.x_combined = QtWidgets.QLabel()
-        if pass_number == 2:
-            form.addRow("Final X Scale", self.x_combined)
+        if pass_number > 1:
+            form.addRow("Combined X Scale", self.x_combined)
 
-        form.addRow("Expected Y", QtWidgets.QLabel(f"{EXPECTED_SIZE_MM:.2f} mm"))
-        self.measured_y = QtWidgets.QLineEdit()
-        self.measured_y.setPlaceholderText("Measured carriage-travel distance")
-        form.addRow("Measured Y", self.measured_y)
-        self.y_result = QtWidgets.QLabel("100 / measured Y = —")
-        form.addRow("Y Scale", self.y_result)
+        form.addRow(
+            "Expected Height",
+            QtWidgets.QLabel(f"{EXPECTED_SIZE_MM:.2f} mm"),
+        )
+        self.measured_height = QtWidgets.QLineEdit()
+        self.measured_height.setPlaceholderText("Measured vertical height")
+        form.addRow("Measured Height", self.measured_height)
+        self.y_result = QtWidgets.QLabel("100 / measured height = —")
+        form.addRow("Y Scale (height)", self.y_result)
         self.y_combined = QtWidgets.QLabel()
-        if pass_number == 2:
-            form.addRow("Final Y Scale", self.y_combined)
+        if pass_number > 1:
+            form.addRow("Combined Y Scale", self.y_combined)
         layout.addLayout(form)
         layout.addStretch(1)
 
-        for field in (self.measured_x, self.measured_y):
+        for field in (self.measured_width, self.measured_height):
             validator = QtGui.QDoubleValidator(0.001, 99999.0, 3, self)
             validator.setNotation(QtGui.QDoubleValidator.StandardNotation)
             field.setValidator(validator)
-        self.measured_x.textChanged.connect(
-            lambda text: self._update("x", text)
+        self.measured_width.textChanged.connect(
+            lambda text: self._update("width", text)
         )
-        self.measured_y.textChanged.connect(
-            lambda text: self._update("y", text)
+        self.measured_height.textChanged.connect(
+            lambda text: self._update("height", text)
         )
 
     def initializePage(self):
         cut = self.controller.cut(self.pass_number)
-        self.measured_x.setText(
-            "" if cut.measured_x is None else f"{cut.measured_x:.2f}"
+        self.measured_width.setText(
+            "" if cut.measured_width is None else f"{cut.measured_width:.2f}"
         )
-        self.measured_y.setText(
-            "" if cut.measured_y is None else f"{cut.measured_y:.2f}"
+        self.measured_height.setText(
+            "" if cut.measured_height is None else f"{cut.measured_height:.2f}"
         )
 
     def isComplete(self):
@@ -224,29 +389,34 @@ class MeasurementPage(QtWidgets.QWizardPage):
             return None
         return value if value > 0 else None
 
-    def _update(self, axis: str, text: str):
+    def _update(self, dimension: str, text: str):
         value = self._parse(text)
-        self.controller.set_measurement(self.pass_number, axis, value)
+        self.controller.set_measurement(
+            self.pass_number,
+            dimension,
+            value,
+        )
         cut = self.controller.cut(self.pass_number)
-        result_label = self.x_result if axis == "x" else self.y_result
-        combined_label = self.x_combined if axis == "x" else self.y_combined
+        is_width = dimension == "width"
+        result_label = self.x_result if is_width else self.y_result
+        combined_label = self.x_combined if is_width else self.y_combined
         if value is None:
-            result_label.setText(f"100 / measured {axis.upper()} = —")
+            result_label.setText(f"100 / measured {dimension} = —")
             combined_label.clear()
         else:
             residual = (
-                cut.x_residual_scale if axis == "x" else cut.y_residual_scale
+                cut.x_residual_scale if is_width else cut.y_residual_scale
             )
             effective = (
-                cut.effective_x_scale if axis == "x" else cut.effective_y_scale
+                cut.effective_x_scale if is_width else cut.effective_y_scale
             )
             result_label.setText(
                 f"100 / {value:.2f} = {scale_percent(residual):.2f}%"
             )
-            if self.pass_number == 2:
+            if self.pass_number > 1:
                 applied = (
                     cut.applied_x_scale
-                    if axis == "x"
+                    if is_width
                     else cut.applied_y_scale
                 )
                 combined_label.setText(
@@ -267,15 +437,10 @@ class SelectionPage(QtWidgets.QWizardPage):
         super().__init__(parent)
         self.controller = controller
         self.pass_number = pass_number
-        self.setTitle(f"Select Best V From Cut {pass_number}")
-        self.setSubTitle("Click the grid square whose cut V looked best.")
         layout = QtWidgets.QVBoxLayout(self)
-        layout.addWidget(
-            QtWidgets.QLabel(
-                "Rows are Blade Offset. Columns are Overcut. "
-                "No cell code needs to be typed."
-            )
-        )
+        self.instructions = QtWidgets.QLabel()
+        self.instructions.setWordWrap(True)
+        layout.addWidget(self.instructions)
         self.grid = QtWidgets.QGridLayout()
         layout.addLayout(self.grid)
         layout.addWidget(_heading("Selected"))
@@ -287,6 +452,27 @@ class SelectionPage(QtWidgets.QWizardPage):
         self.button_group = None
 
     def initializePage(self):
+        descriptions = {
+            1: (
+                "Select Best V From Cut 1",
+                "Choose the V with the most even legs and cleanest inside "
+                "point. Columns are repeated samples.",
+            ),
+            2: (
+                "Select Best-Weeding Cell From Cut 2",
+                "Choose the cell where the surrounding vinyl releases most "
+                "smoothly while the small detail remains attached.",
+            ),
+            3: (
+                "Select Best Result From Cut 3",
+                "Choose the best balance of V symmetry, corner closure, and "
+                "easy weeding.",
+            ),
+        }
+        title, instructions = descriptions[self.pass_number]
+        self.setTitle(title)
+        self.setSubTitle(instructions)
+        self.instructions.setText(instructions)
         while self.grid.count():
             item = self.grid.takeAt(0)
             if item.widget() is not None:
@@ -297,27 +483,43 @@ class SelectionPage(QtWidgets.QWizardPage):
         self.button_group.setExclusive(True)
 
         cut = self.controller.cut(self.pass_number)
-        corner = QtWidgets.QLabel("Offset ↓\nOvercut →")
+        if self.pass_number == 1:
+            corner_text = "Offset ↓\nRepeat →"
+            column_labels = [str(index) for index in range(1, 6)]
+            row_labels = [f"{value:.2f}" for value in cut.offset_values]
+            button_text = "V"
+        elif self.pass_number == 2:
+            corner_text = "Repeat ↓\nOvercut →"
+            column_labels = [f"{value:.2f}" for value in cut.overcut_values]
+            row_labels = [str(index) for index in range(1, 6)]
+            button_text = "◇"
+        else:
+            corner_text = "Offset ↓\nOvercut →"
+            column_labels = [f"{value:.2f}" for value in cut.overcut_values]
+            row_labels = [f"{value:.2f}" for value in cut.offset_values]
+            button_text = "V◇"
+
+        corner = QtWidgets.QLabel(corner_text)
         corner.setAlignment(QtCore.Qt.AlignCenter)
         self.grid.addWidget(corner, 0, 0)
-        for column, value in enumerate(cut.overcut_values, start=1):
-            label = QtWidgets.QLabel(f"{value:.2f}")
+        for column, text in enumerate(column_labels, start=1):
+            label = QtWidgets.QLabel(text)
             label.setAlignment(QtCore.Qt.AlignCenter)
             self.grid.addWidget(label, 0, column)
-        for row, offset in enumerate(cut.offset_values, start=1):
-            label = QtWidgets.QLabel(f"{offset:.2f}")
+        for row, text in enumerate(row_labels, start=1):
+            label = QtWidgets.QLabel(text)
             label.setAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
             self.grid.addWidget(label, row, 0)
-            for column in range(1, len(cut.overcut_values) + 1):
-                button = QtWidgets.QPushButton("V")
+            for column in range(1, 6):
+                button = QtWidgets.QPushButton(button_text)
                 button.setCheckable(True)
-                button.setMinimumSize(68, 58)
+                button.setMinimumSize(68, 50)
                 font = button.font()
                 font.setBold(True)
-                font.setPointSize(font.pointSize() + 5)
+                font.setPointSize(font.pointSize() + 4)
                 button.setFont(font)
                 button.setToolTip(
-                    f"Blade Offset {offset:.2f} mm, "
+                    f"Blade Offset {cut.offset_values[row - 1]:.2f} mm, "
                     f"Overcut {cut.overcut_values[column - 1]:.2f} mm"
                 )
                 button.clicked.connect(
@@ -336,10 +538,19 @@ class SelectionPage(QtWidgets.QWizardPage):
         return self.controller.cut(self.pass_number).selection_complete
 
     def _show_selection(self, selection):
-        self.selection_label.setText(
-            f"Blade Offset: {selection.blade_offset:.2f} mm\n"
-            f"Overcut: {selection.overcut:.2f} mm"
-        )
+        if self.pass_number == 1:
+            text = f"Blade Offset: {selection.blade_offset:.2f} mm"
+        elif self.pass_number == 2:
+            text = (
+                f"Blade Offset: {selection.blade_offset:.2f} mm (fixed)\n"
+                f"Overcut: {selection.overcut:.2f} mm"
+            )
+        else:
+            text = (
+                f"Blade Offset: {selection.blade_offset:.2f} mm\n"
+                f"Overcut: {selection.overcut:.2f} mm"
+            )
+        self.selection_label.setText(text)
 
     def _select(self, row: int, column: int):
         selection = self.controller.select_cell(
@@ -356,57 +567,116 @@ class CompletePage(QtWidgets.QWizardPage):
         super().__init__(parent)
         self.controller = controller
         self.setTitle("Calibration Complete")
-        self.setSubTitle("Review and save the final calibration values.")
+        self.setSubTitle("Review the values and choose how to apply them.")
         layout = QtWidgets.QVBoxLayout(self)
         layout.addWidget(_heading("Final calibration"))
         self.summary = QtWidgets.QLabel()
         self.summary.setWordWrap(True)
         layout.addWidget(self.summary)
-        layout.addSpacing(18)
-        save_note = QtWidgets.QLabel(
-            "Save Calibration stores these values and enables/updates "
-            "Inkcut's Blade Offset and Overcut device filters."
+        layout.addSpacing(16)
+        self.save_active = QtWidgets.QRadioButton("Save to Active Profile")
+        self.save_new = QtWidgets.QRadioButton("Save as New Profile")
+        self.session_only = QtWidgets.QRadioButton(
+            "Apply for This Session Only"
         )
-        save_note.setWordWrap(True)
-        layout.addWidget(save_note)
+        self.save_active.setChecked(True)
+        layout.addWidget(self.save_active)
+        layout.addWidget(self.save_new)
+        layout.addWidget(self.session_only)
+        note = QtWidgets.QLabel(
+            "Saved blade profiles enable Inkcut's Blade Offset and Overcut "
+            "filters. Scale remains in the profile for generated calibration "
+            "geometry and future job-scale integration."
+        )
+        note.setWordWrap(True)
+        layout.addWidget(note)
         layout.addStretch(1)
 
+    @property
+    def save_mode(self) -> str:
+        if self.session_only.isChecked():
+            return "session"
+        if self.save_new.isChecked():
+            return "new"
+        return "active"
+
     def initializePage(self):
-        selection = self.controller.session.final_selection
+        session = self.controller.session
+        profile = self.controller.profile
+        if session.final_selection is None:
+            tool_values = (
+                "<b>Blade Offset / Overcut</b><br>"
+                "Not used for pen profiles<br><br>"
+            )
+        else:
+            selection = session.final_selection
+            tool_values = (
+                f"<b>Blade Offset</b><br>{selection.blade_offset:.2f} mm"
+                f"<br><br><b>Overcut</b><br>{selection.overcut:.2f} mm<br><br>"
+            )
         self.summary.setText(
-            f"<b>Blade Offset</b><br>{selection.blade_offset:.2f} mm<br><br>"
-            f"<b>Overcut</b><br>{selection.overcut:.2f} mm<br><br>"
-            f"<b>X Scale — material feed</b><br>"
-            f"{scale_percent(self.controller.session.final_x_scale):.2f}%"
-            f"<br><br><b>Y Scale — carriage travel</b><br>"
-            f"{scale_percent(self.controller.session.final_y_scale):.2f}%"
+            f"<b>Profile</b><br>{profile.name}<br><br>"
+            f"{tool_values}"
+            f"<b>X Scale — width</b><br>"
+            f"{scale_percent(session.final_x_scale):.2f}%"
+            f"<br><br><b>Y Scale — height</b><br>"
+            f"{scale_percent(session.final_y_scale):.2f}%"
         )
 
 
 class CalibrationWizard(QtWidgets.QWizard):
+    PROFILE = 0
+    CUT1 = 1
+    MEASURE1 = 2
+    SELECT1 = 3
+    CUT2 = 4
+    MEASURE2 = 5
+    SELECT2 = 6
+    CUT3 = 7
+    MEASURE3 = 8
+    SELECT3 = 9
+    COMPLETE = 10
+
     def __init__(self, workbench, repo_root, parent=None):
         super().__init__(parent)
         self.controller = CalibrationController(workbench, repo_root)
         self.setWindowTitle("Inkcut Calibration Wizard")
         self.setWizardStyle(QtWidgets.QWizard.ModernStyle)
-        self.setMinimumSize(740, 650)
+        self.setMinimumSize(760, 680)
         self.setOption(QtWidgets.QWizard.NoBackButtonOnStartPage, True)
         self.setButtonText(QtWidgets.QWizard.CancelButton, "Cancel")
         self.setButtonText(QtWidgets.QWizard.NextButton, "Next")
         self.setButtonText(QtWidgets.QWizard.FinishButton, "Save Calibration")
 
-        self.addPage(IntroPage(self))
+        self.addPage(ProfilePage(self.controller, self))
         self.addPage(CutPage(self.controller, 1, self))
         self.addPage(MeasurementPage(self.controller, 1, self))
         self.addPage(SelectionPage(self.controller, 1, self))
         self.addPage(CutPage(self.controller, 2, self))
         self.addPage(MeasurementPage(self.controller, 2, self))
         self.addPage(SelectionPage(self.controller, 2, self))
-        self.addPage(CompletePage(self.controller, self))
+        self.addPage(CutPage(self.controller, 3, self))
+        self.addPage(MeasurementPage(self.controller, 3, self))
+        self.addPage(SelectionPage(self.controller, 3, self))
+        self.complete_page = CompletePage(self.controller, self)
+        self.addPage(self.complete_page)
+
+    def nextId(self):
+        current = self.currentId()
+        if not self.controller.uses_blade_calibration:
+            if current == self.MEASURE1:
+                return self.CUT2
+            if current == self.MEASURE2:
+                return self.CUT3
+            if current == self.MEASURE3:
+                return self.COMPLETE
+        if current == self.COMPLETE:
+            return -1
+        return current + 1
 
     def accept(self):
         try:
-            self.controller.save_calibration()
+            self.controller.save_calibration(self.complete_page.save_mode)
         except Exception as error:
             QtWidgets.QMessageBox.critical(
                 self,
@@ -414,11 +684,12 @@ class CalibrationWizard(QtWidgets.QWizard):
                 str(error),
             )
             return
-        QtWidgets.QMessageBox.information(
-            self,
-            "Calibration",
-            "Calibration saved.",
+        message = (
+            "Calibration applied for this session."
+            if self.complete_page.save_mode == "session"
+            else "Calibration saved."
         )
+        QtWidgets.QMessageBox.information(self, "Calibration", message)
         super().accept()
 
 

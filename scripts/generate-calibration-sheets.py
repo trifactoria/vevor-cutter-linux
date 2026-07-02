@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate the coarse Inkcut calibration SVG and preprocessed HPGL."""
+"""Generate Cut 1 of the Inkcut calibration workflow."""
 
 from __future__ import annotations
 

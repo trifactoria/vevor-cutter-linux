@@ -29,7 +29,7 @@ echo "== Patching Inkcut calibration command =="
 ./scripts/patch-inkcut-calibration.sh
 
 echo
-echo "== Generating coarse calibration job =="
+echo "== Generating calibration Cut 1 =="
 ./scripts/generate-calibration-sheets.py
 
 echo
@@ -46,6 +46,4 @@ echo "Power-cycle/replug the cutter if needed."
 echo "Run Inkcut with:"
 echo "  $ROOT/.venv-inkcut/bin/inkcut"
 echo
-echo "Recommended first calibration:"
-echo "  Inkcut blade offset: 0.28 mm"
-echo "  Cutoff angle: 5.00"
+echo "Then choose Device -> Calibrate... to create or select a profile."

@@ -17,7 +17,7 @@ That ID is listed in [config/cutters.conf](config/cutters.conf). Other HPGL cutt
 - `vevor-cut`: a C program that sends HPGL directly to the cutter with `libusb`.
 - Inkcut setup: scripts that create `.venv-inkcut` and install `inkcut==2.1.7`.
 - Inkcut patches: a `VEVOR USB` connection that spools HPGL to
-  `vevor-cut`, plus a complete two-cut `Device > Calibrate...` wizard.
+  `vevor-cut`, plus a profile-aware three-cut `Device > Calibrate...` wizard.
 - udev rule setup: installs permissions for the USB IDs in `config/cutters.conf`.
 - Test SVGs: simple geometry and blade/detail test files under `test-svg/`.
 - Calibration outputs: a generated preview under `calibration-svg/` and
@@ -257,7 +257,7 @@ Open these in Inkcut and use conservative cutter settings for the first cuts.
 
 ## Calibration
 
-Generate the coarse calibration preview and HPGL:
+Generate the first calibration preview and HPGL:
 
 ```bash
 ./scripts/generate-calibration-sheets.py
@@ -268,23 +268,27 @@ The generated files are:
 - `calibration-svg/calibrate-cut1.svg`: a text-free 100 mm × 100 mm preview
   containing a 5×5 grid of 18 mm cells and one bold outlined V per cell.
 - `calibration-hpgl/calibrate-cut1.hpgl`: the corresponding HPGL with each
-  V already preprocessed for its row's blade offset and column's overcut.
+  V already preprocessed for its row's blade offset.
 
-Rows use blade offsets `0.15`, `0.20`, `0.25`, `0.30`, and `0.35` mm. Columns
-use overcuts `0.00`, `0.10`, `0.20`, `0.30`, and `0.40` mm. The generator
-prints this mapping every time it runs.
+Rows use blade offsets `0.15`, `0.20`, `0.25`, `0.30`, and `0.35` mm.
+Columns are repeated samples with overcut fixed at `0.05 mm`. The generator
+prints the mapping every time it runs.
 
-`Device > Calibrate...` opens an eight-page wizard that:
+`Device > Calibrate...` opens a profile-aware three-cut wizard:
 
-1. Generates/opens the coarse cut and offers Inkcut's normal send flow.
-2. Calculates the first X/Y correction and resolves the best coarse V.
-3. Generates/opens a refined 5×5 cut around that selected V, with the first
-   scale correction applied.
-4. Combines the second measurement residual with the first scale correction.
-5. Resolves the final V and saves the calibration.
+1. Cut 1 sweeps blade offset and calculates scale from the measured 100 mm
+   box.
+2. Cut 2 fixes the selected blade offset, sweeps overcut, and verifies scale.
+3. Cut 3 fine-tunes both values and performs a final scale verification.
 
-Inkcut's calibration convention is X = material feed/vertical in the preview
-and Y = carriage travel/horizontal in the preview.
+Calibration uses standard graphics coordinates: X is horizontal width and Y is
+vertical height. The wizard asks for measured width and height and never swaps
+them. Physical cutter motor mechanics remain a transport/driver concern.
+
+Profiles associate calibration with a machine, tool, material, and blade/tool
+notes. Pen profiles skip blade offset and overcut and calibrate only X/Y scale.
+At completion, values can be saved to the active profile, saved as a new
+profile, or applied for the current session only.
 
 The wizard does not cut automatically. Its send buttons invoke Inkcut's normal
 send command and approval dialog. Calibration paths already contain per-cell
@@ -296,10 +300,11 @@ The exact generated HPGL can also be sent through the existing sender:
 ```bash
 vevor-cut calibration-hpgl/calibrate-cut1.hpgl
 vevor-cut calibration-hpgl/calibrate-cut2.hpgl
+vevor-cut calibration-hpgl/calibrate-cut3.hpgl
 ```
 
-See [docs/calibration.md](docs/calibration.md) for the wizard, axis convention,
-persistence, and refined scale calculation.
+See [docs/calibration.md](docs/calibration.md) for the workflow, profile
+persistence, and residual scale calculations.
 
 ## Repository Layout
 
@@ -314,10 +319,10 @@ test-svg/
   generated SVG test files
 
 calibration-svg/
-  generated Cut 1 and Cut 2 Inkcut previews
+  generated Cut 1, Cut 2, and Cut 3 Inkcut previews
 
 calibration-hpgl/
-  generated Cut 1 and Cut 2 preprocessed HPGL
+  generated Cut 1, Cut 2, and Cut 3 preprocessed HPGL
 
 docs/
   cutter calibration procedure

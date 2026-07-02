@@ -1,4 +1,4 @@
-"""State model for the two-cut calibration workflow."""
+"""State model for the three-cut calibration workflow."""
 
 from __future__ import annotations
 
@@ -24,30 +24,40 @@ class CalibrationPass:
     measured_y: float | None = None
     selected_row: int | None = None
     selected_col: int | None = None
+    shape_kind: str = "v"
+    selection_mode: str = "both"
     svg_path: Path | None = None
     hpgl_path: Path | None = None
 
     @property
+    def measured_width(self) -> float | None:
+        return self.measured_x
+
+    @measured_width.setter
+    def measured_width(self, value: float | None) -> None:
+        self.measured_x = value
+
+    @property
+    def measured_height(self) -> float | None:
+        return self.measured_y
+
+    @measured_height.setter
+    def measured_height(self, value: float | None) -> None:
+        self.measured_y = value
+
+    @property
     def x_residual_scale(self) -> float | None:
-        return (
-            calculate_scale(self.measured_x)
-            if self.measured_x is not None
-            else None
-        )
+        return calculate_scale(self.measured_x) if self.measured_x else None
 
     @property
     def y_residual_scale(self) -> float | None:
-        return (
-            calculate_scale(self.measured_y)
-            if self.measured_y is not None
-            else None
-        )
+        return calculate_scale(self.measured_y) if self.measured_y else None
 
     @property
     def effective_x_scale(self) -> float | None:
         return (
             combine_scale(self.applied_x_scale, self.measured_x)
-            if self.measured_x is not None
+            if self.measured_x
             else None
         )
 
@@ -55,7 +65,7 @@ class CalibrationPass:
     def effective_y_scale(self) -> float | None:
         return (
             combine_scale(self.applied_y_scale, self.measured_y)
-            if self.measured_y is not None
+            if self.measured_y
             else None
         )
 
@@ -76,7 +86,7 @@ class CalibrationPass:
 
     @property
     def selection_complete(self) -> bool:
-        return self.selection is not None
+        return self.selection_mode == "none" or self.selection is not None
 
     @property
     def generated(self) -> bool:
@@ -91,6 +101,7 @@ class CalibrationPass:
 @dataclass
 class CalibrationSession:
     cuts: dict[int, CalibrationPass] = field(default_factory=dict)
+    tool_type: str = "blade"
 
     def cut(self, pass_number: int) -> CalibrationPass:
         try:
@@ -100,22 +111,23 @@ class CalibrationSession:
 
     @property
     def complete(self) -> bool:
-        return (
-            2 in self.cuts
-            and self.cuts[1].measurements_complete
-            and self.cuts[1].selection_complete
-            and self.cuts[2].measurements_complete
-            and self.cuts[2].selection_complete
+        return all(
+            number in self.cuts
+            and self.cuts[number].measurements_complete
+            and self.cuts[number].selection_complete
+            for number in (1, 2, 3)
         )
 
     @property
     def final_selection(self) -> CalibrationSelection | None:
-        return self.cuts[2].selection if 2 in self.cuts else None
+        if self.tool_type == "pen":
+            return None
+        return self.cuts[3].selection if 3 in self.cuts else None
 
     @property
     def final_x_scale(self) -> float | None:
-        return self.cuts[2].effective_x_scale if 2 in self.cuts else None
+        return self.cuts[3].effective_x_scale if 3 in self.cuts else None
 
     @property
     def final_y_scale(self) -> float | None:
-        return self.cuts[2].effective_y_scale if 2 in self.cuts else None
+        return self.cuts[3].effective_y_scale if 3 in self.cuts else None

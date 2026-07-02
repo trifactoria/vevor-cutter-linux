@@ -6,30 +6,55 @@ Choose:
 Device > Calibrate...
 ```
 
-The wizard calibrates blade offset, overcut, and X/Y scale using two test
-cuts. It generates and opens each cut automatically. Sending remains under
-user control through Inkcut's normal send and approval workflow.
+The wizard calibrates scale, blade offset, and overcut with three test cuts.
+Each cut is generated and opened automatically. Sending remains under user
+control through Inkcut's normal send and approval workflow.
 
-## Inkcut axis convention
+## Coordinates and measurements
 
-- X = vinyl/material feed, toward or away from the operator, vertical in the
-  preview.
-- Y = cutter carriage travel, left/right across the machine, horizontal in the
-  preview.
+Calibration uses normal SVG and Inkcut preview coordinates:
 
-X measurements and X scale always refer to material feed. Y measurements and Y
-scale always refer to carriage travel.
+- X = horizontal width
+- Y = vertical height
 
-## Cut 1: coarse calibration
+Enter the measured **width** and **height** of the 100 mm outer box. Width maps
+to `x_scale`; height maps to `y_scale`. The artwork is not rotated and the
+axes are never swapped to represent cutter motors.
 
-The first cut contains:
+```text
+x_scale correction = 100 / measured_width_mm
+y_scale correction = 100 / measured_height_mm
+```
 
-- a 100 mm × 100 mm outer box
+For example, a measured width of `101.50 mm` gives an X correction of
+`98.52%`.
+
+## Calibration profiles
+
+The first page selects an existing profile or creates one. A profile records:
+
+- profile name and machine/model
+- Blade, Pen, or Other tool type
+- material and blade/tool notes
+- whether blade offset and overcut are enabled and their values
+- X and Y scale
+- notes and creation/update/calibration timestamps
+
+`Reset Active Profile` clears blade offset, overcut, X scale, and Y scale to
+their defaults. Use it after changing the blade, material, or tool.
+
+Pen profiles skip blade offset and overcut selection pages. Their three cuts
+verify and refine scale only.
+
+## Cut 1: coarse blade offset and scale
+
+Cut 1 contains:
+
+- a 100 mm × 100 mm outer measurement box
 - a 5×5 grid of 18 mm × 18 mm cells
 - one centered bold outlined V per cell
-- X and Y vector markers
 
-Rows, top to bottom:
+Rows, top to bottom, sweep Blade Offset:
 
 | Row | Blade Offset |
 |---:|---:|
@@ -39,7 +64,14 @@ Rows, top to bottom:
 | 4 | 0.30 mm |
 | 5 | 0.35 mm |
 
-Columns, left to right:
+The five columns are repeated samples. Overcut is fixed at a conservative
+`0.05 mm`. Measure the outer box width and height, then select the V with the
+most even legs and cleanest inside point.
+
+## Cut 2: overcut sweep and scale verification
+
+Cut 2 applies the Cut 1 X/Y correction and fixes Blade Offset at the selected
+Cut 1 row. Its five columns sweep Overcut:
 
 | Column | Overcut |
 |---:|---:|
@@ -49,77 +81,80 @@ Columns, left to right:
 | 4 | 0.30 mm |
 | 5 | 0.40 mm |
 
-Measure the outer box and enter:
+Each cell has one small closed diamond. Weed the grid and select the cell where
+the surrounding vinyl releases most smoothly while the detail remains
+attached. Overcut is primarily a weeding/release setting, not a V-symmetry
+setting.
+
+Measure width and height again. Since Cut 1 scale was already applied:
 
 ```text
-X correction = 100 / measured X
-Y correction = 100 / measured Y
+combined_x_scale = cut1_x_scale × (100 / cut2_measured_width)
+combined_y_scale = cut1_y_scale × (100 / cut2_measured_height)
 ```
 
-Then click the grid cell whose V looked best.
+## Cut 3: fine tune and verification
 
-## Cut 2: refined calibration
+Cut 3 applies the combined Cut 2 scale. It uses a fine 5×5 matrix around the
+selected Blade Offset and Overcut:
 
-The second cut uses the selected coarse values as its center:
+- Blade Offset rows: selected value ± `0.01 mm` steps
+- Overcut columns: selected value ± `0.02 mm` steps
+- values are clamped to `0.00–1.00 mm`
 
-- Blade Offset step: 0.01 mm
-- Overcut step: 0.02 mm
-- Both ranges are clamped to 0.00–1.00 mm
-
-For a selected Blade Offset of `0.25 mm`, rows are `0.23`, `0.24`, `0.25`,
-`0.26`, and `0.27 mm`.
-
-For a selected Overcut of `0.20 mm`, columns are `0.16`, `0.18`, `0.20`,
-`0.22`, and `0.24 mm`.
-
-Cut 1 scale corrections are applied to Cut 2 geometry. With Inkcut's axis
-convention, X scales vertical/material-feed geometry and Y scales
-horizontal/carriage geometry.
-
-After measuring Cut 2, final scales are:
+Each cell contains one compact V and one small closure diamond. Select the best
+balance of V symmetry, corner closure, and easy weeding. Measure the outer box
+one final time:
 
 ```text
-Final X scale = Cut 1 X correction × (100 / Cut 2 measured X)
-Final Y scale = Cut 1 Y correction × (100 / Cut 2 measured Y)
+final_x_scale = combined_x_scale × (100 / cut3_measured_width)
+final_y_scale = combined_y_scale × (100 / cut3_measured_height)
 ```
-
-Click the best V from Cut 2, review the results, and choose
-`Save Calibration`.
 
 ## Saving
 
-Saving:
+The completion page offers:
 
-- persists final `blade_offset`, `overcut`, `x_scale`, and `y_scale`
-- enables or updates Inkcut's Blade Offset filter
-- enables or updates Inkcut's Overcut filter
-- stores X/Y scale in the calibration settings model
+- Save to Active Profile
+- Save as New Profile
+- Apply for This Session Only
 
-Inkcut 2.1.7 has no dedicated calibration-scale filter. The clearly named
-`apply_xy_scale_to_device_if_supported()` method is the future integration
-point for applying stored X/Y scale automatically to ordinary jobs.
+Saved blade profiles enable or update Inkcut's Blade Offset and Overcut
+filters. Pen profiles disable those filters. X/Y scale is stored in the
+profile.
+
+Inkcut 2.1.7 has no dedicated global calibration-scale filter. The
+`apply_xy_scale_to_device_if_supported()` controller hook documents where a
+future normal-job scale transform belongs. Calibration cuts already apply the
+profile scale to generated geometry.
+
+The active profile is stored on the device plugin. A future device sidebar or
+Configure Device profile selector can reuse the same settings model.
 
 ## Generated files
 
-The generator keeps only the current two cut files:
+The workflow generates only:
 
 ```text
 calibration-svg/calibrate-cut1.svg
 calibration-svg/calibrate-cut2.svg
+calibration-svg/calibrate-cut3.svg
 calibration-hpgl/calibrate-cut1.hpgl
 calibration-hpgl/calibrate-cut2.hpgl
+calibration-hpgl/calibrate-cut3.hpgl
 ```
 
-Each SVG is text-free. Each V is preprocessed with its cell's blade offset and
-overcut before HPGL emission. During calibration sends, the wizard temporarily
-excludes ordinary Blade Offset and Overcut filters because compensation is
-already baked into the calibration paths.
+Starting Cut 1 removes stale calibration SVG and HPGL files. Cuttable SVGs use
+millimetres, contain no SVG text nodes, and keep standard graphics orientation.
+Per-cell Blade Offset and Overcut compensation is baked into geometry before
+HPGL emission. The wizard temporarily excludes the ordinary device filters
+when sending calibration cuts, then restores them afterward.
 
 ## Architecture
 
-- `calibration.py`: deterministic coarse/refined SVG and HPGL generation
-- `calibration_math.py`: scale, refinement, and selection calculations
+- `calibration.py`: deterministic SVG/HPGL generation for all three cuts
+- `calibration_math.py`: scale, refinement, and cell-selection calculations
 - `calibration_state.py`: per-cut and session state
-- `calibration_settings.py`: persisted Inkcut settings model
-- `calibration_controller.py`: generation, send, filter, and save actions
-- `calibration_wizard.py`: Qt wizard pages
+- `calibration_settings.py`: persisted profiles and active-profile state
+- `calibration_controller.py`: generation, send, filters, profiles, and save
+- `calibration_wizard.py`: Qt workflow pages

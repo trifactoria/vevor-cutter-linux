@@ -23,7 +23,8 @@ mapfile -t calibration_files < <(
 )
 for calibration_file in "${calibration_files[@]}"; do
   [[ "$calibration_file" == "calibrate-cut1.svg" ]] \
-    || [[ "$calibration_file" == "calibrate-cut2.svg" ]]
+    || [[ "$calibration_file" == "calibrate-cut2.svg" ]] \
+    || [[ "$calibration_file" == "calibrate-cut3.svg" ]]
 done
 [[ " ${calibration_files[*]} " == *" calibrate-cut1.svg "* ]]
 for calibration_svg in "$ROOT"/calibration-svg/*.svg; do
@@ -52,14 +53,23 @@ from pathlib import Path
 
 from enaml.qt import QtWidgets
 from inkcut.core.svg import QtSvgDoc
-from inkcut.device.calibration import BLADE_OFFSETS_MM, OVERCUTS_MM
+from inkcut.device.calibration import (
+    BLADE_OFFSETS_MM,
+    COARSE_OVERCUTS_MM,
+    CONSERVATIVE_OVERCUT_MM,
+    generate_calibration_cut,
+)
 from inkcut.device.calibration_math import (
     calculate_scale,
     combine_scale,
     refined_values,
     resolve_cell,
 )
-from inkcut.device.calibration_state import CalibrationPass
+from inkcut.device.calibration_settings import (
+    CalibrationProfile,
+    CalibrationSettings,
+)
+from inkcut.device.calibration_state import CalibrationPass, CalibrationSession
 from inkcut.device.calibration_wizard import (
     CalibrationWizard,
     qt_parent_from_workbench_window,
@@ -84,20 +94,27 @@ if len(cells) != 25:
     raise SystemExit(f"Expected 25 calibration cells, found {len(cells)}")
 if BLADE_OFFSETS_MM != (0.15, 0.20, 0.25, 0.30, 0.35):
     raise SystemExit("Unexpected blade-offset row mapping")
-if OVERCUTS_MM != (0.00, 0.10, 0.20, 0.30, 0.40):
+if COARSE_OVERCUTS_MM != (0.00, 0.10, 0.20, 0.30, 0.40):
     raise SystemExit("Unexpected overcut column mapping")
+if {
+    float(cell.get("data-overcut-mm"))
+    for cell in cells
+} != {CONSERVATIVE_OVERCUT_MM}:
+    raise SystemExit("Cut 1 must keep overcut fixed")
 for index, expected in enumerate((23, 41, 59, 77), start=1):
     if xml.find(f".//svg:path[@id='grid-column-{index}']", ns) is None:
         raise SystemExit(f"Missing grid column at {expected} mm")
     if xml.find(f".//svg:path[@id='grid-row-{index}']", ns) is None:
         raise SystemExit(f"Missing grid row at {expected} mm")
 
-x_marker = xml.find(".//svg:path[@id='x-axis-marker']", ns)
-y_marker = xml.find(".//svg:path[@id='y-axis-marker']", ns)
-if not x_marker.get("d").startswith("M 96.2 48.5"):
-    raise SystemExit("X marker is not on Inkcut's vertical/material-feed edge")
-if not y_marker.get("d").startswith("M 48.5 0.8"):
-    raise SystemExit("Y marker is not on Inkcut's horizontal/carriage edge")
+outer = xml.find(".//svg:path[@id='outer-100mm-box']", ns)
+if outer.get("d") != "M 0 0 L 100 0 L 100 100 L 0 100 L 0 0":
+    raise SystemExit("Cut 1 outer box is not exactly 100 mm x 100 mm")
+if (
+    xml.find(".//svg:path[@id='x-axis-marker']", ns) is not None
+    or xml.find(".//svg:path[@id='y-axis-marker']", ns) is not None
+):
+    raise SystemExit("Calibration artwork must not contain machine-axis labels")
 
 hpgl = (root / "calibration-hpgl" / "calibrate-cut1.hpgl").read_text()
 if not hpgl.startswith("IN;") or "PU0,0;" not in hpgl:
@@ -105,7 +122,7 @@ if not hpgl.startswith("IN;") or "PU0,0;" not in hpgl:
 
 if round(calculate_scale(101.5) * 100, 2) != 98.52:
     raise SystemExit("Calibration scale calculation failed")
-selection = resolve_cell(2, 2, BLADE_OFFSETS_MM, OVERCUTS_MM)
+selection = resolve_cell(2, 2, BLADE_OFFSETS_MM, COARSE_OVERCUTS_MM)
 if selection.blade_offset != 0.25 or selection.overcut != 0.20:
     raise SystemExit("Calibration cell resolution failed")
 if refined_values(0.25, 0.01) != (0.23, 0.24, 0.25, 0.26, 0.27):
@@ -123,10 +140,59 @@ required_pass_fields = {
 }
 if not required_pass_fields <= CalibrationPass.__dataclass_fields__.keys():
     raise SystemExit("Calibration pass state is incomplete")
+session = CalibrationSession(
+    cuts={
+        number: CalibrationPass(
+            pass_number=number,
+            offset_values=(0.25,) * 5,
+            overcut_values=(0.20,) * 5,
+            measured_x=100,
+            measured_y=100,
+            selected_row=2,
+            selected_col=2,
+        )
+        for number in (1, 2, 3)
+    }
+)
+if not session.complete:
+    raise SystemExit("Three-cut calibration session did not complete")
 if not DevicePlugin.members()["calibration"].metadata.get("config"):
     raise SystemExit("Calibration settings are not persisted by Inkcut")
+settings = CalibrationSettings()
+profile = settings.ensure_active_profile("Test Cutter")
+required_profile_fields = {
+    "name", "machine_model", "tool_type", "material",
+    "blade_type_or_notes", "blade_offset_enabled", "blade_offset_mm",
+    "overcut_enabled", "overcut_mm", "x_scale", "y_scale", "notes",
+    "created_at", "updated_at", "last_calibrated_at",
+}
+if not required_profile_fields <= CalibrationProfile.members().keys():
+    raise SystemExit("Calibration profile model is incomplete")
+if settings.active_profile() is not profile:
+    raise SystemExit("Active calibration profile was not retained")
 if CalibrationWizard is None:
     raise SystemExit("Calibration wizard could not be imported")
+
+from tempfile import TemporaryDirectory
+with TemporaryDirectory() as temporary:
+    standard_svg, _ = generate_calibration_cut(
+        Path(temporary),
+        pass_number=2,
+        offset_values=(0.25,) * 5,
+        overcut_values=COARSE_OVERCUTS_MM,
+        applied_x_scale=0.9,
+        applied_y_scale=0.8,
+        shape_kind="closure",
+    )
+    standard_xml = ET.parse(standard_svg).getroot()
+    standard_outer = standard_xml.find(
+        ".//svg:path[@id='outer-100mm-box']",
+        ns,
+    )
+    if standard_outer.get("d") != (
+        "M 0 0 L 90 0 L 90 80 L 0 80 L 0 0"
+    ):
+        raise SystemExit("X/width and Y/height scale were swapped")
 
 app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 qt_widget = QtWidgets.QWidget()
@@ -146,8 +212,8 @@ if qt_parent_from_workbench_window(UnresolvedWorkbenchWindow()) is not None:
     raise SystemExit("Calibration wizard parent fallback is not None")
 
 print(
-    "OK calibration: wizard, persistence, live math, 5x5 SVG, "
-    "preprocessed HPGL"
+    "OK calibration: profiles, three-cut state, standard X/Y math, "
+    "5x5 SVG, preprocessed HPGL"
 )
 PY
 

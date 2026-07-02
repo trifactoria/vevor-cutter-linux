@@ -21,6 +21,7 @@ dist/
 *-fixed.hpgl
 !calibration-hpgl/calibrate-cut1.hpgl
 !calibration-hpgl/calibrate-cut2.hpgl
+!calibration-hpgl/calibrate-cut3.hpgl
 output/
 diagnostics/
 
