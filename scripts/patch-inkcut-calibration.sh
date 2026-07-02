@@ -182,6 +182,31 @@ if "calibration = Instance(CalibrationSettings" not in plugin_source:
         1,
     )
 
+startup_marker = "# vevor-linux-cutter active calibration profile scale"
+if startup_marker not in plugin_source:
+    startup_anchor = """        #: Restore state after plugins are loaded
+        super(DevicePlugin, self).start()
+"""
+    startup_replacement = startup_anchor + f"""
+
+        {startup_marker}
+        try:
+            from .calibration_controller import restore_active_profile_scale
+            restore_active_profile_scale(self)
+        except Exception:
+            log.warning(
+                "Could not restore active calibration profile scale: {{}}"
+                .format(traceback.format_exc())
+            )
+"""
+    if startup_anchor not in plugin_source:
+        raise SystemExit("Could not find DevicePlugin.start() restore block")
+    plugin_source = plugin_source.replace(
+        startup_anchor,
+        startup_replacement,
+        1,
+    )
+
 device_plugin.write_text(plugin_source, encoding="utf-8")
 PY
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from math import isfinite
 from pathlib import Path
 from uuid import uuid4
 
@@ -35,6 +36,56 @@ PROFILE_FIELDS = (
     "blade_type_or_notes",
     "notes",
 )
+
+
+def apply_profile_scale_to_device(
+    device_plugin,
+    x_scale: float,
+    y_scale: float,
+    *,
+    profile_name: str = "",
+) -> bool:
+    """Apply normal graphics X/Y scale through Inkcut's output transform."""
+    x_value = float(x_scale)
+    y_value = float(y_scale)
+    if (
+        not isfinite(x_value)
+        or not isfinite(y_value)
+        or x_value <= 0
+        or y_value <= 0
+    ):
+        raise ValueError("Calibration scale values must be finite and positive")
+
+    device = getattr(device_plugin, "device", None)
+    config = getattr(device, "config", None)
+    if config is None or not hasattr(config, "scale"):
+        return False
+
+    # Inkcut's Device.init passes this directly to Job.create as [X, Y].
+    # X therefore scales horizontal/width geometry; Y scales vertical/height.
+    config.scale = [x_value, y_value]
+    log.info(
+        "Calibration profile scale applied to normal jobs: "
+        "profile=%s x_scale=%.8f (width) y_scale=%.8f (height)",
+        profile_name or "<active>",
+        x_value,
+        y_value,
+    )
+    return True
+
+
+def restore_active_profile_scale(device_plugin) -> bool:
+    """Restore an existing active profile into Inkcut's device output scale."""
+    settings = getattr(device_plugin, "calibration", None)
+    profile = settings.active_profile() if settings is not None else None
+    if profile is None:
+        return False
+    return apply_profile_scale_to_device(
+        device_plugin,
+        profile.x_scale,
+        profile.y_scale,
+        profile_name=profile.name,
+    )
 
 
 def _copy_profile(
@@ -151,6 +202,11 @@ class CalibrationController:
         self.settings.set_active(profile)
         self.settings.sync_legacy_values(profile)
         self._remove_calibration_filters()
+        self.apply_xy_scale_to_device_if_supported(
+            1.0,
+            1.0,
+            profile_name=profile.name,
+        )
         self.device_plugin.save()
         self.profile = _copy_profile(profile)
         self.source_profile_id = profile.profile_id
@@ -329,16 +385,21 @@ class CalibrationController:
                 "sending the calibration cut."
             )
 
-        # Calibration SVG paths already contain the per-cell compensation.
+        # Calibration SVG paths already contain per-cell blade/overcut and
+        # pass-specific X/Y scale compensation. Temporarily bypass the normal
+        # device transforms so they are not applied twice.
         original_filters = device.filters[:]
+        original_scale = list(device.config.scale)
         device.filters = [
             item
             for item in original_filters
             if self._filter_id(item) not in CALIBRATION_FILTER_IDS
         ]
+        device.config.scale = [1.0, 1.0]
 
         def restore(result):
             device.filters = original_filters
+            device.config.scale = original_scale
             return result
 
         try:
@@ -395,15 +456,16 @@ class CalibrationController:
         self,
         x_scale: float,
         y_scale: float,
+        *,
+        profile_name: str = "",
     ) -> bool:
-        """Hook for a future normal-X/Y job scale transform.
-
-        Inkcut 2.1.7 has no dedicated persisted calibration-scale filter.
-        Profiles retain width/X and height/Y scale until that transform exists.
-        """
-        # TODO(calibration-job-scale): apply profile x_scale to horizontal
-        # geometry and y_scale to vertical geometry for ordinary future jobs.
-        return False
+        """Apply profile scale to Inkcut's persisted normal-job transform."""
+        return apply_profile_scale_to_device(
+            self.device_plugin,
+            x_scale,
+            y_scale,
+            profile_name=profile_name or self.profile.name,
+        )
 
     def _apply_profile_to_device(
         self,
@@ -427,6 +489,7 @@ class CalibrationController:
         self.apply_xy_scale_to_device_if_supported(
             profile.x_scale,
             profile.y_scale,
+            profile_name=profile.name,
         )
 
     def save_calibration(self, mode: str = "active") -> CalibrationProfile:

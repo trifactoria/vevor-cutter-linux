@@ -585,8 +585,8 @@ class CompletePage(QtWidgets.QWizardPage):
         layout.addWidget(self.session_only)
         note = QtWidgets.QLabel(
             "Saved blade profiles enable Inkcut's Blade Offset and Overcut "
-            "filters. Scale remains in the profile for generated calibration "
-            "geometry and future job-scale integration."
+            "filters. X/Y scale is applied to Inkcut's normal device output "
+            "transform for future jobs."
         )
         note.setWordWrap(True)
         layout.addWidget(note)

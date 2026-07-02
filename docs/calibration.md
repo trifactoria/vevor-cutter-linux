@@ -121,12 +121,23 @@ The completion page offers:
 
 Saved blade profiles enable or update Inkcut's Blade Offset and Overcut
 filters. Pen profiles disable those filters. X/Y scale is stored in the
-profile.
+profile and copied to Inkcut's persisted device output scale:
 
-Inkcut 2.1.7 has no dedicated global calibration-scale filter. The
-`apply_xy_scale_to_device_if_supported()` controller hook documents where a
-future normal-job scale transform belongs. Calibration cuts already apply the
-profile scale to generated geometry.
+```text
+device.config.scale[0] = profile.x_scale  # horizontal width / X
+device.config.scale[1] = profile.y_scale  # vertical height / Y
+```
+
+This transform applies to ordinary SVG jobs before Blade Offset and Overcut
+processing and before HPGL output. For example, a profile scale near `0.98969`
+corrects a nominal 6.000-inch job that previously cut near 6.0625 inches.
+Inkcut restores the active profile's scale into the current device when the
+device plugin starts.
+
+Calibration SVG geometry already contains the scale for its pass. While a
+wizard calibration cut is sent, the controller temporarily uses a neutral
+`[1.0, 1.0]` device scale and temporarily excludes Blade Offset and Overcut,
+then restores all ordinary-job settings after the send completes.
 
 The active profile is stored on the device plugin. A future device sidebar or
 Configure Device profile selector can reuse the same settings model.
@@ -147,8 +158,8 @@ calibration-hpgl/calibrate-cut3.hpgl
 Starting Cut 1 removes stale calibration SVG and HPGL files. Cuttable SVGs use
 millimetres, contain no SVG text nodes, and keep standard graphics orientation.
 Per-cell Blade Offset and Overcut compensation is baked into geometry before
-HPGL emission. The wizard temporarily excludes the ordinary device filters
-when sending calibration cuts, then restores them afterward.
+HPGL emission. The wizard temporarily excludes ordinary device calibration
+transforms when sending calibration cuts, then restores them afterward.
 
 ## Architecture
 

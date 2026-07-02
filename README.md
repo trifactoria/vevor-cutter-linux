@@ -288,7 +288,9 @@ them. Physical cutter motor mechanics remain a transport/driver concern.
 Profiles associate calibration with a machine, tool, material, and blade/tool
 notes. Pen profiles skip blade offset and overcut and calibrate only X/Y scale.
 At completion, values can be saved to the active profile, saved as a new
-profile, or applied for the current session only.
+profile, or applied for the current session only. Saved X/Y values update
+Inkcut's normal device output scale, so they also correct ordinary SVG jobs
+before HPGL is emitted.
 
 The wizard does not cut automatically. Its send buttons invoke Inkcut's normal
 send command and approval dialog. Calibration paths already contain per-cell

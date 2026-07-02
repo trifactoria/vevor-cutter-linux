@@ -46,12 +46,16 @@ grep -q "id = 'inkcut.device.calibrate'" \
   "$ROOT/.venv-inkcut/lib/python3.12/site-packages/inkcut/device/manifest.enaml"
 grep -q "command = 'inkcut.device.calibrate'" \
   "$ROOT/.venv-inkcut/lib/python3.12/site-packages/inkcut/device/manifest.enaml"
+grep -q "vevor-linux-cutter active calibration profile scale" \
+  "$ROOT/.venv-inkcut/lib/python3.12/site-packages/inkcut/device/plugin.py"
 QT_QPA_PLATFORM=offscreen "$ROOT/.venv-inkcut/bin/python" - "$ROOT" <<'PY'
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from types import SimpleNamespace
 
 from enaml.qt import QtWidgets
+from enaml.qt.QtGui import QPainterPath, QTransform
 from inkcut.core.svg import QtSvgDoc
 from inkcut.device.calibration import (
     BLADE_OFFSETS_MM,
@@ -65,6 +69,7 @@ from inkcut.device.calibration_math import (
     refined_values,
     resolve_cell,
 )
+from inkcut.device.calibration_controller import apply_profile_scale_to_device
 from inkcut.device.calibration_settings import (
     CalibrationProfile,
     CalibrationSettings,
@@ -74,7 +79,7 @@ from inkcut.device.calibration_wizard import (
     CalibrationWizard,
     qt_parent_from_workbench_window,
 )
-from inkcut.device.plugin import DevicePlugin
+from inkcut.device.plugin import Device, DeviceConfig, DevicePlugin
 
 root = Path(sys.argv[1])
 path = root / "calibration-svg" / "calibrate-cut1.svg"
@@ -173,6 +178,36 @@ if settings.active_profile() is not profile:
 if CalibrationWizard is None:
     raise SystemExit("Calibration wizard could not be imported")
 
+device = Device(config=DeviceConfig())
+scale_plugin = SimpleNamespace(device=device)
+filters_before = device.filters[:]
+if not apply_profile_scale_to_device(
+    scale_plugin,
+    0.98969,
+    0.98765,
+    profile_name="Acceptance Test",
+):
+    raise SystemExit("Normal-job calibration scale was not applied")
+if list(device.config.scale) != [0.98969, 0.98765]:
+    raise SystemExit("Profile scale was not stored on the Inkcut device")
+if device.filters != filters_before:
+    raise SystemExit("Applying X/Y scale changed device filters")
+
+class ScaleTestJob:
+    info = SimpleNamespace(speed=0)
+    feed_to_end = False
+
+    def create(self, swap_xy=False, scale=None):
+        path = QPainterPath()
+        path.addRect(0, -540, 540, 540)  # 6 inches at Inkcut's 90 px/in.
+        return QTransform.fromScale(*scale).map(path)
+
+scaled_job = device.init(ScaleTestJob())
+if abs(scaled_job.boundingRect().width() - 540 * 0.98969) > 1e-6:
+    raise SystemExit("x_scale did not apply to ordinary-job width")
+if abs(scaled_job.boundingRect().height() - 540 * 0.98765) > 1e-6:
+    raise SystemExit("y_scale did not apply to ordinary-job height")
+
 from tempfile import TemporaryDirectory
 with TemporaryDirectory() as temporary:
     standard_svg, _ = generate_calibration_cut(
@@ -212,7 +247,7 @@ if qt_parent_from_workbench_window(UnresolvedWorkbenchWindow()) is not None:
     raise SystemExit("Calibration wizard parent fallback is not None")
 
 print(
-    "OK calibration: profiles, three-cut state, standard X/Y math, "
+    "OK calibration: profiles, ordinary-job X/Y scale, three-cut state, "
     "5x5 SVG, preprocessed HPGL"
 )
 PY
