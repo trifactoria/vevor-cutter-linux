@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# vevor-stickers launcher: photos in, print-and-cut job folders out.
+#   vevor-stickers cutout PHOTO... --out DIR [--portrait]
+#   vevor-stickers sheet SPEC.toml
+#   vevor-stickers sheet --style plain --height-in 2 --name "My stickers" CUTOUT...
+# Runs the stickers package from this repo (numpy, Pillow, opencv via uv).
+# `cutout` also pulls in rembg (a big download; the model is cached in ~/.rembg).
+set -euo pipefail
+
+SELF="$(readlink -f "${BASH_SOURCE[0]}")"
+ROOT="$(cd "$(dirname "$SELF")/.." && pwd)"
+export PYTHONPATH="$ROOT${PYTHONPATH:+:$PYTHONPATH}"
+
+if ! command -v uv >/dev/null 2>&1; then
+  echo "vevor-stickers: uv not found; using python3 (needs numpy, Pillow, opencv-python-headless)." >&2
+  exec python3 -m stickers "$@"
+fi
+WITH=(--with numpy --with pillow --with opencv-python-headless)
+if [ "${1:-}" = cutout ]; then
+  WITH+=(--with 'rembg[cpu]')
+fi
+exec uv run --no-project --quiet "${WITH[@]}" python -m stickers "$@"

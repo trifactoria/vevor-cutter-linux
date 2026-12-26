@@ -1,0 +1,21 @@
+# Copy to ~/.config/vevor-crafts/card.toml and fill in your own texts.
+# Every key is optional; the values below are the defaults.
+
+title = "Merry Christmas!"          # on the back wall of the card
+signature = ""                      # on the base, e.g. "Love, A & B"; empty: none
+cover_title = "Merry Christmas"     # on the cover sticker
+# image roles of the three pop-up steps, left to right (vevor-crafts roles);
+# person_* roles stand on a snow mound, the others on a potted poinsettia
+figures = ["butterfly_open", "butterfly_blue", "person_reach"]
+recipient = ""                      # instructions heading: "Pop-up card for <recipient>"
+person = "the person"               # how the instructions name the person figures
+card_name = "Pop-up Christmas card"
+cover_name = "Christmas card cover + extra stickers"
+
+[flexagon]
+# name = "Trihexaflexagons"
+# heading = "Flexagons"
+
+[dodeca]
+# name = "Dodecahedron ornament"
+# intro = "Twelve pentagons with photos and a star fold into a ball about 3 in across."

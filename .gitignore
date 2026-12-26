@@ -1,0 +1,38 @@
+# Python / envs
+.venv/
+.venv-*/
+.pipx/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# Build outputs
+*.o
+*.so
+*.a
+build/
+dist/
+*.egg-info/
+
+# Generated cutter files
+*.hpgl
+*.plt
+*-fixed.hpgl
+!calibration-hpgl/calibrate-cut1.hpgl
+!calibration-hpgl/calibrate-cut2.hpgl
+!calibration-hpgl/calibrate-cut3.hpgl
+output/
+diagnostics/
+
+# Local/editor cruft
+.hyperbeam/
+.cache/
+.DS_Store
+*.swp
+*.bak
+*.tmp
+
+# App/build packaging output
+appimage/*.AppImage
+docker/.cache/

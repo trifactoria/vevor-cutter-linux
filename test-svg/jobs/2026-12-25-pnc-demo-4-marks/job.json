@@ -1,0 +1,29 @@
+{
+  "name": "Demo stickers (4 marks)",
+  "created": "2026-12-25T18:00:00",
+  "page": "letter",
+  "labels": "2x-half-letter",
+  "marks_in": [
+    [
+      0.6,
+      0.45
+    ],
+    [
+      7.87,
+      0.45
+    ],
+    [
+      0.6,
+      9.98
+    ],
+    [
+      7.87,
+      9.98
+    ]
+  ],
+  "print": "print.pdf",
+  "cut": "cut.svg",
+  "preview": "preview.png",
+  "stickers": 6,
+  "notes": "made-up demo sheet"
+}

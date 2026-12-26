@@ -1,0 +1,116 @@
+"""Render a page and write a job folder (job.json, print.pdf, cut.svg, preview.png)."""
+import datetime
+import json
+import re
+from pathlib import Path
+
+from PIL import Image, ImageDraw
+
+from . import layout as L
+
+
+class LayoutError(Exception):
+    pass
+
+
+def jobs_dir(override=None):
+    import os
+    return Path(override or os.environ.get("VEVOR_JOBS_DIR") or "~/Stickers/jobs").expanduser()
+
+
+def slugify(name):
+    s = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+    return s or "stickers"
+
+
+def page_paths_in(placed):
+    """All cut paths of a page in inches, outer paths before the holes of each sticker."""
+    out = []
+    for p in placed:
+        for path in p.sticker.paths:
+            out.append([((x + p.x) / L.DPI, (y + p.y) / L.DPI) for x, y in path.tolist()])
+    return out
+
+
+def draw_cross(d, cx, cy):
+    arm = int(round(L.MARK_ARM_IN * L.DPI))
+    d.line([(cx - arm, cy), (cx + arm, cy)], fill="black", width=L.MARK_LINE_PX)
+    d.line([(cx, cy - arm), (cx, cy + arm)], fill="black", width=L.MARK_LINE_PX)
+
+
+def render_print(placed):
+    """The letter page to print: art, white borders and the crosshairs; no cut lines."""
+    pg = Image.new("RGB", (L.W, L.H), "white")
+    for p in placed:
+        pg.paste(p.sticker.image, (p.x, p.y), p.sticker.image)
+    d = ImageDraw.Draw(pg)
+    for mx, my in L.MARKS_IN:
+        draw_cross(d, int(round(mx * L.DPI)), int(round(my * L.DPI)))
+    return pg
+
+
+def render_preview(page, paths_in, scale=0.5):
+    """The print (or a white page, if page is None) with the cut lines and the seam drawn on it."""
+    w, h = int(L.W * scale), int(L.H * scale)
+    if page is None:
+        im = Image.new("RGB", (L.W, L.H), "white")
+        d0 = ImageDraw.Draw(im)
+        for mx, my in L.MARKS_IN:
+            draw_cross(d0, int(round(mx * L.DPI)), int(round(my * L.DPI)))
+        page = im
+    im = page.resize((w, h), Image.LANCZOS).convert("RGBA")
+    k = L.DPI * scale
+    ov = Image.new("RGBA", im.size, (0, 0, 0, 0))
+    d = ImageDraw.Draw(ov)
+    seam = L.SEAM_IN * k
+    band = L.SEAM_CLEAR_IN * k
+    d.rectangle([0, seam - band, w, seam + band], fill=(255, 220, 0, 55))
+    for x in range(0, w, 12):
+        d.line([(x, seam), (x + 6, seam)], fill=(200, 130, 0, 255), width=1)
+    d.text((6, seam - band + 2), "seam 5.5 in (no cuts within 0.3 in)", fill=(160, 100, 0, 255))
+    for mx, my in L.MARKS_IN:
+        d.ellipse([mx * k - L.MARK_CLEAR_IN * k, my * k - L.MARK_CLEAR_IN * k,
+                   mx * k + L.MARK_CLEAR_IN * k, my * k + L.MARK_CLEAR_IN * k],
+                  outline=(0, 90, 255, 120), width=1)
+    for p in paths_in:
+        pts = [(x * k, y * k) for x, y in p]
+        d.line(pts + [pts[0]], fill=(230, 0, 0, 255), width=2)
+    return Image.alpha_composite(im, ov).convert("RGB")
+
+
+def cut_svg(paths_in):
+    f = lambda v: f"{v:.4f}"
+    marks = ", ".join(f"({a:.2f},{b:.2f})" for a, b in L.MARKS_IN)
+    out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{L.PAGE_W_IN}in" height="{L.PAGE_H_IN}in" '
+           f'viewBox="0 0 {L.PAGE_W_IN} {L.PAGE_H_IN}">',
+           f"<!-- registration crosshair centres (in): {marks} -->"]
+    for p in paths_in:
+        out.append('<path fill="none" stroke="red" stroke-width="0.01" d="M'
+                   + " L".join(f"{f(x)},{f(y)}" for x, y in p) + ' Z"/>')
+    arm = L.MARK_ARM_IN
+    for mx, my in L.MARKS_IN:
+        out.append(f'<path fill="none" stroke="blue" stroke-width="0.01" d="M{mx - arm:.3f},{my:.3f} '
+                   f'H{mx + arm:.3f} M{mx:.3f},{my - arm:.3f} V{my + arm:.3f}"/>')
+    out.append("</svg>")
+    return "\n".join(out) + "\n"
+
+
+def write_job(folder, name, placed, notes="", created=None, blank_preview=False):
+    """Check and write one page as a job folder. Raises LayoutError if a hard check fails."""
+    paths = page_paths_in(placed)
+    problems = L.check_paths(paths)
+    if problems:
+        raise LayoutError(f"{name}: " + "; ".join(problems))
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    page = render_print(placed)
+    page.save(folder / "print.pdf", "PDF", resolution=float(L.DPI))
+    (folder / "cut.svg").write_text(cut_svg(paths))
+    render_preview(None if blank_preview else page, paths).save(folder / "preview.png")
+    created = created or datetime.datetime.now().replace(microsecond=0)
+    job = {"name": name, "created": created.isoformat(), "page": "letter",
+           "labels": "2x-half-letter", "marks_in": [list(m) for m in L.MARKS_IN],
+           "print": "print.pdf", "cut": "cut.svg", "preview": "preview.png",
+           "stickers": len(placed), "notes": notes}
+    (folder / "job.json").write_text(json.dumps(job, indent=2) + "\n")
+    return job

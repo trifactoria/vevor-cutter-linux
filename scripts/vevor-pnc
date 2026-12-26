@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# vevor-pnc launcher: print-and-cut for the VEVOR SK720T.
+#   vevor-pnc serve JOB.svg        open the registration + cut page
+#   vevor-pnc simulate JOB.svg --fake "rot=1.5,dx=20,dy=15,noise=0.2" --out DIR
+#   vevor-pnc check-svg JOB.svg
+# Runs the pnc package from this repo with pyusb (via uv) for the USB transport.
+set -euo pipefail
+
+SELF="$(readlink -f "${BASH_SOURCE[0]}")"
+ROOT="$(cd "$(dirname "$SELF")/.." && pwd)"
+export PYTHONPATH="$ROOT${PYTHONPATH:+:$PYTHONPATH}"
+
+if command -v uv >/dev/null 2>&1; then
+  exec uv run --no-project --quiet --with pyusb python -m pnc "$@"
+fi
+
+echo "vevor-pnc: uv not found; running without pyusb (simulate and check-svg work, the USB cutter does not)." >&2
+exec python3 -m pnc "$@"

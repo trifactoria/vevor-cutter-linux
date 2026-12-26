@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# vevor-crafts launcher: paper crafts as vevor-pnc print-and-cut jobs.
+#   vevor-crafts card-xmas      pop-up Christmas card + cover sticker sheet
+#   vevor-crafts flexagon       trihexaflexagons
+#   vevor-crafts dodeca         dodecahedron ornament
+#   vevor-crafts all            all of them
+#   vevor-crafts roles          image roles for ~/.config/vevor-crafts/images.json
+# Add --synthetic to use drawn stand-in images.  Never talks to the cutter.
+set -euo pipefail
+
+SELF="$(readlink -f "${BASH_SOURCE[0]}")"
+ROOT="$(cd "$(dirname "$SELF")/.." && pwd)"
+export PYTHONPATH="$ROOT${PYTHONPATH:+:$PYTHONPATH}"
+
+if python3 -c "import PIL, numpy, cv2" >/dev/null 2>&1; then
+  exec python3 -m crafts "$@"
+fi
+if command -v uv >/dev/null 2>&1; then
+  exec uv run --no-project --quiet --with pillow --with numpy --with opencv-python-headless python -m crafts "$@"
+fi
+echo "vevor-crafts: needs Pillow, numpy and OpenCV (python3-pil python3-numpy python3-opencv) or uv." >&2
+exit 1

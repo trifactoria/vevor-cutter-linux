@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="8.5in" height="11in" viewBox="0 0 8.5 11">
+<rect width="8.5" height="11" fill="#fff"/>
+<path d="M2.3000,1.1000 L2.6821,2.0741 L3.7266,2.1365 L2.9182,2.8009 L3.1817,3.8135 L2.3000,3.2500 L1.4183,3.8135 L1.6818,2.8009 L0.8734,2.1365 L1.9179,2.0741 Z" fill="#f5b700"/><circle cx="2.3" cy="2.7" r="0.35" fill="#fff6d0"/>
+<rect x="4.6" y="1.2" width="3.0" height="1.6" rx="0.3" fill="#2a9d8f"/><rect x="4.9" y="1.55" width="2.4" height="0.25" rx="0.1" fill="#e9f5f3"/><rect x="4.9" y="2.05" width="1.6" height="0.25" rx="0.1" fill="#e9f5f3"/>
+<circle cx="6.1" cy="4.0" r="0.75" fill="#e76f51"/><circle cx="6.1" cy="4.0" r="0.35" fill="#fbe3dc"/>
+<rect x="0.9" y="6.5" width="3.2" height="2.4" rx="1.2" fill="#264653"/><circle cx="1.9" cy="7.7" r="0.45" fill="#e9c46a"/><circle cx="3.1" cy="7.7" r="0.45" fill="#e9c46a"/>
+<path d="M6.1000,6.3000 L6.4471,7.1792 L7.3509,6.9024 L6.8799,7.7220 L7.6599,8.2560 L6.7255,8.3988 L6.7942,9.3416 L6.1000,8.7000 L5.4058,9.3416 L5.4745,8.3988 L4.5401,8.2560 L5.3201,7.7220 L4.8491,6.9024 L5.7529,7.1792 Z" fill="#8338ec"/>
+<rect x="1.3" y="9.3" width="2.4" height="0.9" rx="0.45" fill="#ff006e"/>
+<path fill="none" stroke="black" stroke-width="0.012" d="M0.100,0.250 H0.400 M0.250,0.100 V0.400"/>
+<path fill="none" stroke="black" stroke-width="0.012" d="M8.100,0.250 H8.400 M8.250,0.100 V0.400"/>
+<path fill="none" stroke="black" stroke-width="0.012" d="M0.100,10.750 H0.400 M0.250,10.600 V10.900"/>
+<text x="4.25" y="10.6" font-size="0.14" text-anchor="middle" fill="#999" font-family="sans-serif">vevor-pnc demo sheet (made-up stickers)</text>
+</svg>

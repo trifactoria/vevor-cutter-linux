@@ -1,0 +1,542 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>vevor-pnc</title>
+<style>
+  :root { --bg:#f4f4f2; --card:#fff; --ink:#222; --mute:#666; --red:#d42020; --blue:#1e5ae6; --ok:#1a8a3a; --warn:#b07800; }
+  * { box-sizing: border-box; }
+  body { margin:0; font: 16px/1.35 system-ui, sans-serif; background:var(--bg); color:var(--ink); }
+  header { padding:8px 16px; background:#222; color:#eee; display:flex; gap:16px; align-items:center; flex-wrap:wrap; overflow:hidden; }
+  header b { font-size:18px; }
+  header button { padding:4px 10px; font-size:14px; background:#444; color:#eee; border-color:#555; }
+  header button:hover:not(:disabled) { background:#555; }
+  #logpath, #connStatus, #error { overflow-wrap:anywhere; }
+  header .job { color:#bbb; font-size:14px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1 1 200px; min-width:0; }
+  main { display:grid; grid-template-columns: minmax(300px, 1fr) 460px; gap:16px; padding:16px; }
+  @media (max-width: 900px) { main { grid-template-columns: minmax(0, 1fr); padding:10px; } }
+  .card { background:var(--card); border-radius:10px; padding:12px 14px; margin-bottom:12px; box-shadow:0 1px 3px #0002; }
+  .card h2 { margin:0 0 8px; font-size:15px; text-transform:uppercase; letter-spacing:.04em; color:var(--mute); }
+  #banner { display:none; background:#fff3c4; border:1px solid #e0c060; border-radius:8px; padding:8px 12px; margin-bottom:10px; font-size:14px; }
+  #error { display:none; background:#fde2e2; border:1px solid #e08080; border-radius:8px; padding:8px 12px; margin:0 0 10px; white-space:pre-wrap; }
+  #previewWrap { background:var(--card); border-radius:10px; padding:10px; box-shadow:0 1px 3px #0002; position:sticky; top:10px; }
+  svg#preview { width:100%; height:auto; max-height:calc(100vh - 120px); display:block; background:#fff; }
+  button { font: inherit; border:1px solid #bbb; background:#fafafa; border-radius:8px; padding:8px 12px; cursor:pointer; touch-action:manipulation; }
+  button:hover:not(:disabled) { background:#eee; }
+  button:disabled { opacity:.4; cursor:default; }
+  button.primary { background:var(--blue); color:#fff; border-color:var(--blue); }
+  button.danger { background:var(--red); color:#fff; border-color:var(--red); }
+  button.big { font-size:18px; padding:12px 16px; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:6px 0; }
+  .pad { display:grid; grid-template-columns: repeat(3, 84px); grid-template-rows: repeat(3, 84px); gap:8px; justify-content:center; margin:8px 0; }
+  .pad button { font-size:34px; padding:0; width:84px; height:84px; }
+  .pad .mid { display:flex; align-items:center; justify-content:center; font-size:13px; color:var(--mute); text-align:center; }
+  .steps { display:flex; justify-content:center; gap:6px; }
+  .steps button { min-width:84px; height:56px; font-size:20px; }
+  .steps button.on { background:#222; color:#fff; border-color:#222; }
+  .stepname { text-align:center; font-size:30px; font-weight:700; margin:4px 0; }
+  .pos { text-align:center; font-variant-numeric: tabular-nums; color:var(--mute); }
+  table { border-collapse:collapse; width:100%; font-size:14px; }
+  td, th { padding:3px 6px; border-bottom:1px solid #eee; text-align:left; font-variant-numeric: tabular-nums; }
+  td button { padding:4px 8px; font-size:13px; }
+  .mark-next { background:#eef3ff; }
+  .warn { color:var(--warn); } .bad { color:var(--red); font-weight:600; } .good { color:var(--ok); }
+  .small { font-size:13px; color:var(--mute); }
+  @keyframes pulse { 0%,100% { opacity:1; } 50% { opacity:.15; } }
+  .pulse { animation: pulse 1s infinite; }
+  dialog { border:none; border-radius:12px; max-width:520px; box-shadow:0 8px 40px #0005; }
+  dialog ul { padding-left:18px; }
+  .progress { height:10px; background:#eee; border-radius:5px; overflow:hidden; }
+  .progress div { height:100%; background:var(--blue); width:0; }
+  /* registration modes */
+  .modes { display:grid; grid-template-columns: 1fr 1fr; gap:10px; }
+  .mode { border:2px solid #ccc; border-radius:10px; padding:12px; text-align:left; background:#fafafa; display:flex; flex-direction:column; gap:4px; }
+  .mode b { font-size:18px; }
+  .mode span { font-size:13px; color:var(--mute); }
+  .mode.on { border-color:var(--blue); background:#eef3ff; }
+  /* library */
+  #library { padding:16px; max-width:1200px; margin:0 auto; }
+  #library h1 { font-size:22px; margin:4px 0 2px; }
+  .opts { display:flex; gap:14px; flex-wrap:wrap; align-items:center; }
+  .opts label { font-size:14px; display:flex; gap:6px; align-items:center; }
+  select, input[type=number] { font:inherit; padding:5px 6px; border:1px solid #bbb; border-radius:6px; background:#fff; }
+  .grid { display:grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap:14px; }
+  .jobcard { background:var(--card); border-radius:10px; box-shadow:0 1px 3px #0002; overflow:hidden; display:flex; flex-direction:column; }
+  .jobcard .thumb { background:#eee; aspect-ratio: 8.5 / 11; display:flex; align-items:center; justify-content:center; cursor:pointer; }
+  .jobcard .thumb img { width:100%; height:100%; object-fit:contain; display:block; background:#fff; }
+  .jobcard .body { padding:10px 12px; display:flex; flex-direction:column; gap:4px; flex:1; }
+  .jobcard .name { font-weight:700; font-size:16px; }
+  .jobcard .row button { padding:6px 10px; font-size:14px; }
+  .note { background:#fff8e0; border:1px solid #ecd58a; border-radius:8px; padding:6px 10px; font-size:14px; }
+</style>
+</head>
+<body>
+<header><b>vevor-pnc</b><button id="btnJobs">Jobs</button><span class="job" id="jobname"></span><span class="small" id="conn" style="color:#bbb"></span></header>
+
+<section id="library" style="display:none">
+  <div id="libError" style="display:none" class="card bad"></div>
+  <h1>Jobs</h1>
+  <div class="small" id="libDir"></div>
+  <div class="card" style="margin-top:10px">
+    <h2>Print settings</h2>
+    <div class="opts">
+      <span class="small" id="printerName"></span>
+      <label>Quality <select id="optQuality"></select></label>
+      <label>Paper <select id="optMedia"></select></label>
+      <label>Copies <input type="number" id="optCopies" min="1" max="10" value="1" style="width:64px"></label>
+    </div>
+    <div class="note" style="margin-top:8px">Labels: print at actual size; check the first sheet. (Letter, no scaling, colour.)</div>
+  </div>
+  <div class="grid" id="jobGrid"></div>
+  <div class="small" id="libEmpty" style="display:none; margin-top:10px">No jobs yet. The sticker-sheet maker writes them here, one folder per job.</div>
+</section>
+
+<main id="jobview" style="display:none">
+  <section>
+    <div id="error"></div>
+    <div id="banner"></div>
+    <div id="previewWrap"><svg id="preview" xmlns="http://www.w3.org/2000/svg"></svg>
+      <div class="small" id="legend">Red: cut paths. Blue crosses: registration marks (the next one pulses). Dashed: label seam.</div>
+    </div>
+  </section>
+  <section>
+    <div class="card" id="cardConn">
+      <h2>1. Cutter</h2>
+      <div class="row">
+        <button class="primary" id="btnUsb">Connect cutter</button>
+        <button id="btnSim">Simulated</button>
+        <button id="btnDisc">Disconnect</button>
+      </div>
+      <div class="small" id="connStatus"></div>
+      <div id="resumeBox" class="row" style="display:none">
+        <span class="small" id="resumeText"></span>
+        <button id="btnResume">Resume there</button><button id="btnForget">Head is at the origin</button>
+      </div>
+      <div class="small">Don't press panel buttons during a session: the tool tracks the head itself.</div>
+    </div>
+
+    <div class="card" id="cardArrows">
+      <h2>2. Arrow check</h2>
+      <div class="small">Press <b>→</b> and <b>↓</b> once each (10 mm). Does the head move that way on the page, as you look at it?</div>
+      <div class="row">
+        <button class="primary" id="btnConfirmDir">Yes, both match</button>
+        <button id="btnFlipR">→ went backwards</button>
+        <button id="btnFlipU">↓ went backwards</button>
+        <button id="btnSwap">→ went up/down</button>
+      </div>
+      <div class="small" id="dirStatus"></div>
+    </div>
+
+    <div class="card" id="cardMode">
+      <h2>3. Registration</h2>
+      <div class="modes">
+        <button class="mode" id="btnQuick"><b>Quick</b><span>marks 1 and 4</span><span>For everyday sheets.</span></button>
+        <button class="mode" id="btnFull"><b>Full</b><span id="fullMarks">all 4 marks</span><span>Run once in a while, or when quick looks off. Saves the calibration.</span></button>
+      </div>
+      <div class="small" id="calStatus" style="margin-top:6px"></div>
+    </div>
+
+    <div class="card">
+      <h2>4. Jog (pen up)</h2>
+      <div class="steps" id="steps"></div>
+      <div class="stepname" id="stepname"></div>
+      <div class="pad">
+        <span></span><button id="jU" title="Up (↑)">↑</button><span></span>
+        <button id="jL" title="Left (←)">←</button><div class="mid" id="padmid">arrows<br>Shift 10<br>Alt 0.1</div><button id="jR" title="Right (→)">→</button>
+        <span></span><button id="jD" title="Down (↓)">↓</button><span></span>
+      </div>
+      <div class="pos" id="pos"></div>
+      <div class="row" style="justify-content:center">
+        <button id="btnOrigin">Go to origin</button>
+        <button id="btnPoke">Poke</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>5. Marks</h2>
+      <div class="small" id="marksHelp">Put the tip on the centre of the pulsing crosshair, then set it.</div>
+      <div class="row"><button class="primary big" id="btnSetMark">Set mark 1</button></div>
+      <table id="marks"></table>
+      <div class="small" id="calNote"></div>
+    </div>
+
+    <div class="card" id="cardCut">
+      <h2>6. Check and cut</h2>
+      <table id="metrics"></table>
+      <div id="metricMsgs" class="small"></div>
+      <div class="row">
+        <button id="btnCorner">Check corner</button>
+        <button id="btnPen">Pen test</button>
+        <button class="danger big" id="btnCut">Cut</button>
+        <button class="big" id="btnStop">Stop</button>
+      </div>
+      <div class="progress"><div id="prog"></div></div>
+      <div class="small" id="cutStatus"></div>
+      <div class="small">Pen test: a pen in the holder and the panel force low. It draws the cut lines exactly (no blade offset or overcut), so you can check the alignment on plain paper first. Stop sends no more lines; moves already buffered in the cutter still finish.</div>
+      <div class="row"><button id="btnReload">Reload job</button></div>
+    </div>
+
+    <div class="card" id="cardDrift">
+      <h2>7. Drift test</h2>
+      <div class="small">After registering: the head goes pen-up from mark 1 to <span id="driftFar">mark 4</span> and back, then stops over mark 1. Is it still on the cross?</div>
+      <div class="row">
+        <label class="small">Passes <input type="number" id="driftPasses" min="1" max="50" value="5" style="width:64px"></label>
+        <label class="small"><input type="checkbox" id="driftPen"> Pen loaded: draw a 1 mm cross at both marks at the end</label>
+      </div>
+      <div class="row">
+        <button class="primary" id="btnDrift">Run drift test</button>
+        <button id="btnDriftFar">Go to mark 4</button>
+        <button id="btnDriftHome">Go to mark 1</button>
+      </div>
+      <div class="row" id="driftAsk" style="display:none">
+        <button id="btnStill">Still on the cross</button><button id="btnMoved">Moved</button>
+      </div>
+      <div class="small" id="driftStatus"></div>
+    </div>
+
+    <div class="card" id="cardFiles">
+      <h2>Job files</h2>
+      <div class="row"><button id="btnOpenCur">Open folder</button><button id="btnPrintCur">Print</button></div>
+      <div class="small" id="printCur"></div>
+    </div>
+    <div class="small" id="logpath"></div>
+  </section>
+</main>
+
+<dialog id="dlg">
+  <h3 id="dlgTitle"></h3>
+  <div id="dlgBody"></div>
+  <div class="row" style="justify-content:flex-end">
+    <button id="dlgCancel">Cancel</button><button class="danger" id="dlgOk">OK</button>
+  </div>
+</dialog>
+
+<script>
+const $ = id => document.getElementById(id);
+const NS = "http://www.w3.org/2000/svg";
+const CORNERS = {1: "top-left", 2: "top-right", 3: "bottom-left", 4: "bottom-right"};
+let S = null, JOB = null, LIB = null, step = 10, pageImg = false, view = null, jobKey = null;
+
+async function api(path, body) {
+  const opt = body === undefined ? {} : { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body) };
+  const r = await fetch(path, opt);
+  const j = await r.json();
+  if (j && j.error) showError(j.error); else if (body !== undefined) showError(null);
+  if (j && j.position) { S = j; render(); }
+  return j;
+}
+function showError(msg) {
+  for (const id of ["error", "libError"]) { const e = $(id); e.style.display = msg ? "block" : "none"; e.textContent = msg || ""; }
+}
+function fmt(v, d=2) { return v == null ? "–" : Number(v).toFixed(d); }
+function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+function el(tag, attrs, parent) { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (parent) parent.appendChild(e); return e; }
+
+function confirmDlg(title, html, okText) {
+  return new Promise(res => {
+    $("dlgTitle").textContent = title; $("dlgBody").innerHTML = html; $("dlgOk").textContent = okText;
+    const d = $("dlg");
+    $("dlgOk").onclick = () => { d.close(); res(true); };
+    $("dlgCancel").onclick = () => { d.close(); res(false); };
+    d.showModal();
+  });
+}
+
+// ------------------------------------------------------------ views
+function show(v) {
+  view = v;
+  $("library").style.display = v === "library" ? "block" : "none";
+  $("jobview").style.display = v === "job" ? "grid" : "none";
+  $("btnJobs").textContent = v === "library" ? (S && S.job ? "Back to the job" : "Jobs") : "Jobs";
+  $("btnJobs").disabled = v === "library" && !(S && S.job);
+  if (v === "library") loadLibrary();
+}
+$("btnJobs").onclick = () => show(view === "library" ? "job" : "library");
+
+// ------------------------------------------------------------ library
+function printOpts() {
+  return {quality: $("optQuality").value, media: $("optMedia").value, copies: parseInt($("optCopies").value || "1", 10)};
+}
+function fillSelect(sel, values, keep) {
+  const cur = keep || sel.value;
+  sel.innerHTML = values.map(v => `<option>${esc(v)}</option>`).join("");
+  if (values.includes(cur)) sel.value = cur;
+}
+async function loadLibrary() {
+  LIB = await (await fetch("/api/library")).json();
+  $("libDir").textContent = "Folder: " + LIB.dir;
+  $("printerName").textContent = "Printer: " + LIB.printer + (LIB.dry_run ? " (dry run: lp is not run)" : "");
+  if (!$("optQuality").options.length) { fillSelect($("optQuality"), LIB.qualities, "High"); fillSelect($("optMedia"), LIB.media, "Stationery"); }
+  const g = $("jobGrid"); g.innerHTML = "";
+  $("libEmpty").style.display = LIB.jobs.length ? "none" : "block";
+  for (const j of LIB.jobs) {
+    const c = document.createElement("div"); c.className = "jobcard";
+    const date = (j.created || "").replace("T", " ").slice(0, 16);
+    const marks = j.marks ? ` · ${j.marks} marks` : "";
+    c.innerHTML = `<div class="thumb">${j.has_preview ? `<img loading="lazy" alt="" src="/api/library/${encodeURIComponent(j.id)}/preview.png">` : '<span class="small">no preview</span>'}</div>
+      <div class="body"><div class="name">${esc(j.name)}</div>
+      <div class="small">${esc(date)} · ${j.stickers == null ? "?" : j.stickers} stickers${marks}</div>
+      ${j.error ? `<div class="small bad">${esc(j.error)}</div>` : ""}
+      <div class="row"><button class="primary" data-a="load">Cut this</button><button data-a="print" ${j.has_print ? "" : "disabled title='no print.pdf'"}>Print</button><button data-a="open">Open folder</button></div>
+      <div class="small" data-a="result"></div></div>`;
+    const result = c.querySelector("[data-a=result]");
+    const load = async () => { const r = await api("/api/load-job", {id: j.id}); if (!r.error) { await loadJob(); show("job"); } };
+    c.querySelector(".thumb").onclick = load;
+    c.querySelector("[data-a=load]").onclick = load;
+    c.querySelector("[data-a=open]").onclick = async () => { const r = await api("/api/open-folder", {id: j.id}); result.textContent = r.error ? "" : "Opened " + r.opened; };
+    c.querySelector("[data-a=print]").onclick = async () => { result.innerHTML = "Printing…"; result.innerHTML = printResult(await api("/api/print", {id: j.id, ...printOpts()})); };
+    g.appendChild(c);
+  }
+}
+function printResult(r) {
+  if (r.error) return `<span class=bad>Print failed: ${esc(r.error)}</span>`;
+  const p = r.print;
+  if (p.dry_run) return `<span class=warn>Dry run:</span> <code>${esc(p.command.join(" "))}</code>`;
+  return `<span class=good>Sent to the printer</span>, job ${esc(p.job_id || "(no id)")}.`;
+}
+$("btnOpenCur").onclick = () => api("/api/open-folder", {current: true});
+$("btnPrintCur").onclick = async () => {
+  if (!LIB) await loadLibrary();
+  $("printCur").innerHTML = "Printing…";
+  $("printCur").innerHTML = printResult(await api("/api/print", {current: true, ...printOpts()}));
+};
+
+// ------------------------------------------------------------ jog
+function setStep(s) { step = s; renderSteps(); }
+function renderSteps() {
+  const box = $("steps"); box.innerHTML = "";
+  for (const s of [10, 1, 0.1]) {
+    const b = document.createElement("button"); b.textContent = s; b.className = s === step ? "on" : "";
+    b.onclick = () => setStep(s); box.appendChild(b);
+  }
+  $("stepname").textContent = step + " mm";
+}
+
+function jog(dx, dy, s) { s = s || step; return api("/api/jog", {right_mm: dx * s, up_mm: dy * s}); }
+$("jU").onclick = () => jog(0, 1); $("jD").onclick = () => jog(0, -1);
+$("jL").onclick = () => jog(-1, 0); $("jR").onclick = () => jog(1, 0);
+document.addEventListener("keydown", e => {
+  if ($("dlg").open || view !== "job") return;
+  if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "SELECT")) return;
+  const k = {ArrowUp:[0,1], ArrowDown:[0,-1], ArrowLeft:[-1,0], ArrowRight:[1,0]}[e.key];
+  if (!k) return;
+  e.preventDefault();
+  jog(k[0], k[1], e.shiftKey ? 10 : e.altKey ? 0.1 : step);
+});
+
+$("btnUsb").onclick = () => api("/api/connect", {backend: "usb"});
+$("btnSim").onclick = () => api("/api/connect", {backend: "sim"});
+$("btnDisc").onclick = () => api("/api/disconnect", {});
+$("btnResume").onclick = () => api("/api/resume", {});
+$("btnForget").onclick = () => api("/api/forget-resume", {});
+$("btnConfirmDir").onclick = () => api("/api/confirm-directions", {});
+$("btnFlipR").onclick = () => api("/api/flip", {axis: "right"});
+$("btnFlipU").onclick = () => api("/api/flip", {axis: "up"});
+$("btnSwap").onclick = () => api("/api/swap-axes", {});
+$("btnOrigin").onclick = () => api("/api/origin", {});
+$("btnReload").onclick = async () => { await api("/api/reload", {}); await loadJob(); };
+$("btnCorner").onclick = () => api("/api/check-corner", {});
+$("btnStop").onclick = () => api("/api/stop", {});
+$("btnQuick").onclick = () => api("/api/mode", {mode: "quick"});
+$("btnFull").onclick = () => api("/api/mode", {mode: "full"});
+$("btnPoke").onclick = async () => {
+  if (!S.poke_confirmed && !await confirmDlg("Poke", "The blade goes down and up at the current position. Use it on a crosshair centre to check alignment: the dot should land on the crossing.", "Poke")) return;
+  api("/api/poke", {confirm: true});
+};
+$("btnSetMark").onclick = async () => {
+  if (!S.next_mark) return;
+  await api("/api/mark", {n: S.next_mark});
+  setStep(10);
+};
+async function cutFlow(pen) {
+  const w = (S.job && S.job.seam_warnings) || [];
+  const mw = (S.metrics && S.metrics.warnings) || [];
+  let html = pen ? "<p>Pen in the holder, panel force low, plain paper loaded?</p>" : "<p>Blade in, sheet loaded, nothing touched since the marks were set?</p>";
+  if (w.length || mw.length) html += "<p><b>Warnings:</b></p><ul>" + [...w.map(x => x.message), ...mw].map(m => `<li>${esc(m)}</li>`).join("") + "</ul>";
+  const ok = await confirmDlg(pen ? "Pen test" : "Cut", html, (w.length || mw.length) ? (pen ? "Draw anyway" : "Cut anyway") : (pen ? "Draw" : "Cut"));
+  if (ok) api("/api/cut", {confirm: true, pen_test: pen});
+}
+$("btnCut").onclick = () => cutFlow(false);
+$("btnPen").onclick = () => cutFlow(true);
+
+// drift test
+$("btnDrift").onclick = async () => {
+  const pen = $("driftPen").checked;
+  const passes = parseInt($("driftPasses").value || "5", 10);
+  if (pen && !await confirmDlg("Drift test with crosses", "<p>The tool goes <b>down</b> at the end to draw a 1 mm cross at both marks. Is a <b>pen</b> loaded (not the blade), with the panel force low?</p>", "Run")) return;
+  api("/api/drift", {passes, pen_cross: pen, confirm: pen});
+};
+$("btnDriftFar").onclick = () => S.drift_marks && api("/api/goto-mark", {n: S.drift_marks[1]});
+$("btnDriftHome").onclick = () => api("/api/goto-mark", {n: 1});
+$("btnStill").onclick = () => api("/api/drift-result", {result: "still"});
+$("btnMoved").onclick = () => api("/api/drift-result", {result: "moved"});
+
+async function loadJob() {
+  JOB = await (await fetch("/api/job")).json();
+  pageImg = !!(S && S.job && S.job.pdf);
+  jobKey = S && S.job ? S.job.svg : null;
+  drawStatic();
+  render();
+}
+
+let dyn = null;
+function drawStatic() {
+  const svg = $("preview"); svg.innerHTML = "";
+  if (!JOB) return;
+  const W = JOB.width_mm, H = JOB.height_mm;
+  svg.setAttribute("viewBox", `-4 -4 ${W + 8} ${H + 8}`);
+  el("rect", {x:0, y:0, width:W, height:H, fill:"#fff", stroke:"#999", "stroke-width":0.3}, svg);
+  if (pageImg) { const im = el("image", {x:0, y:0, width:W, height:H, preserveAspectRatio:"none"}, svg); im.setAttributeNS("http://www.w3.org/1999/xlink", "href", "/api/page.png?" + encodeURIComponent(jobKey || "")); im.setAttribute("href", "/api/page.png?" + encodeURIComponent(jobKey || "")); im.setAttribute("opacity", "0.85"); }
+  const j = S && S.job;
+  if (j && j.seam_y_mm != null) {
+    const c = j.seam_clearance_mm;
+    el("rect", {x:0, y:j.seam_y_mm - c, width:W, height:2*c, fill:"#ffd84d", opacity:0.25}, svg);
+    el("line", {x1:0, x2:W, y1:j.seam_y_mm, y2:j.seam_y_mm, stroke:"#d09000", "stroke-width":0.5, "stroke-dasharray":"3 2"}, svg);
+  }
+  const flagged = new Set(((j && j.seam_warnings) || []).map(w => w.path));
+  JOB.paths.forEach((p, i) => {
+    el("polyline", {points: p.points.map(q => q.join(",")).join(" "), fill:"none", stroke:"#d42020", "stroke-width": flagged.has(i) ? 1.0 : 0.35}, svg);
+  });
+  JOB.marks.forEach((m, i) => {
+    const g = el("g", {id: "mark" + (i + 1)}, svg);
+    el("line", {x1:m[0] - 3.8, x2:m[0] + 3.8, y1:m[1], y2:m[1], stroke:"#1e5ae6", "stroke-width":0.5}, g);
+    el("line", {x1:m[0], x2:m[0], y1:m[1] - 3.8, y2:m[1] + 3.8, stroke:"#1e5ae6", "stroke-width":0.5}, g);
+    el("circle", {cx:m[0], cy:m[1], r:5.5, fill:"none", stroke:"#1e5ae6", "stroke-width":0.4}, g);
+    const t = el("text", {x: m[0] + (m[0] > W / 2 ? -9 : 7), y: m[1] + (m[1] > H / 2 ? -4 : 9), "font-size":7, fill:"#1e5ae6", "font-weight":"bold"}, g);
+    t.textContent = i + 1;
+  });
+  dyn = el("g", {}, svg);
+}
+
+function render() {
+  if (!S) return;
+  const j = S.job;
+  if (view === "job" && !j) { show("library"); return; }
+  if (j && j.svg !== jobKey) { loadJob(); return; }
+  $("jobname").textContent = j ? `${j.name}  ·  ${j.paths} paths${j.folds ? `  ·  ${j.folds} fold lines (not cut)` : ""}  ·  ${j.marks.length} marks from ${j.marks_source}` : "";
+  if (S.job_error) showError("Job: " + S.job_error);
+  const c = S.cutter;
+  const connected = c && c.connected;
+  $("conn").textContent = connected ? (c.backend === "sim" ? "simulated cutter" : "USB cutter connected") : "not connected";
+  if (view !== "job" || !j) return;
+  // banner
+  const w = j.seam_warnings || [];
+  $("banner").style.display = w.length ? "block" : "none";
+  $("banner").innerHTML = w.map(x => "⚠ " + esc(x.message)).join("<br>");
+  // connection
+  $("connStatus").innerHTML = connected ? (c.backend === "sim" ? "<span class=good>Simulated cutter.</span> The green dot shows where the simulated head is on the page." : "<span class=good>Connected to the cutter.</span>") : "Not connected.";
+  $("resumeBox").style.display = S.resume_position ? "flex" : "none";
+  if (S.resume_position) $("resumeText").textContent = `The last session left the head at (${S.resume_position.join(", ")}) units. If nobody touched the panel or power since:`;
+  // arrows
+  $("dirStatus").innerHTML = S.orientation_confirmed ? "<span class=good>Arrow directions confirmed.</span>" : "<span class=warn>Not confirmed yet.</span> “Go near” stays off until you confirm.";
+  $("cardArrows").style.opacity = S.orientation_confirmed ? 0.6 : 1;
+  // mode
+  const busy = !!S.busy;
+  const nMarks = j.marks.length;
+  $("btnQuick").className = "mode" + (S.mode === "quick" ? " on" : "");
+  $("btnFull").className = "mode" + (S.mode === "full" ? " on" : "");
+  $("btnQuick").disabled = !S.quick_available || busy;
+  $("btnQuick").title = S.quick_available ? "" : "Old 3-mark sheet: quick needs marks 1 and 4";
+  $("btnFull").disabled = busy;
+  $("fullMarks").textContent = `all ${nMarks} marks` + (nMarks === 3 ? " (old sheet)" : "");
+  const cal = S.calibration;
+  $("calStatus").innerHTML = (cal ? `Saved machine calibration: X/Y ratio ${fmt(cal.ratio, 4)}, skew ${fmt(Math.atan(cal.skew) * 180 / Math.PI, 3)}°${cal.saved ? " (" + esc(cal.saved.slice(0, 10)) + ")" : ""}.` : "No machine calibration saved yet: quick uses ratio 1, skew 0. Run Full once on a 4-mark sheet.")
+    + (S.quick_available ? "" : " <span class=warn>Old 3-mark sheet: full only.</span>");
+  // jog
+  for (const id of ["jU","jD","jL","jR","btnOrigin","btnPoke"]) $(id).disabled = !connected || busy;
+  const p = S.position;
+  let pos = `X ${p.x}  Y ${p.y} units  ·  ${fmt(p.x_mm, 1)}, ${fmt(p.y_mm, 1)} mm (nominal)`;
+  if (S.head_on_page) pos += `<br>on the page: ${fmt(S.head_on_page[0], 1)}, ${fmt(S.head_on_page[1], 1)} mm`;
+  $("pos").innerHTML = pos;
+  // marks
+  const nm = S.next_mark, req = S.required_marks || [];
+  $("btnSetMark").textContent = !S.mode ? "Choose Quick or Full" : (nm ? `Set mark ${nm}` : "Marks set");
+  $("btnSetMark").disabled = !connected || busy || !nm;
+  $("marksHelp").textContent = !S.mode ? "Choose Quick or Full above first." :
+    (S.mode === "quick" ? "Quick: set mark 1 (top-left) and mark 4 (bottom-right). Marks 2 and 3 are predicted: “Go to” is an optional check." :
+     `Full: set all ${nMarks} marks. Each one's residual must be under ${fmt(S.config.residual_limit_mm, 1)} mm.`);
+  const res = (S.metrics && S.metrics.residuals_mm) || null;
+  const lim = S.config.residual_limit_mm;
+  const mt = $("marks");
+  mt.innerHTML = `<tr><th>#</th><th>corner</th><th>units</th><th>${S.mode === "full" ? "residual" : ""}</th><th></th></tr>`;
+  for (let i = 0; i < nMarks; i++) {
+    const n = i + 1, mu = S.marks_units[i], used = req.includes(n);
+    const pred = S.predicted && S.predicted[String(n)];
+    const tr = document.createElement("tr"); if (n === nm) tr.className = "mark-next";
+    let unitsTxt = mu ? mu.join(", ") : (pred && !used ? `<span class=small>predicted ${pred.join(", ")}</span>` : "–");
+    let resTxt = res && res[i] != null ? `<span class=${res[i] > lim ? "bad" : "good"}>${fmt(res[i], 2)} mm</span>` : "";
+    if (S.mode === "quick" && !used) resTxt = "<span class=small>check</span>";
+    tr.innerHTML = `<td>${n}</td><td>${CORNERS[n]}</td><td>${unitsTxt}</td><td>${resTxt}</td><td></td>`;
+    const td = tr.lastChild;
+    const btn = (t, f, dis, title) => { const b = document.createElement("button"); b.textContent = t; b.onclick = f; b.disabled = dis; if (title) b.title = title; td.appendChild(b); };
+    if (mu) {
+      btn("Go to", () => api("/api/goto-mark", {n}), !connected || busy);
+      btn("Clear", () => api("/api/clear-mark", {n}), busy);
+    } else if (pred && !used) {
+      btn(`Go to mark ${n}`, () => api("/api/goto-predicted", {n}), !connected || busy, "Move to where the registration puts this mark: the tip should be on the cross");
+    } else if (used && S.near_targets[String(n)]) {
+      btn("Go near", () => api("/api/go-near", {n}), !connected || busy, "Moves to 2 mm short of the crosshair, from the nominal page size");
+    }
+    mt.appendChild(tr);
+  }
+  $("calNote").innerHTML = S.calibration_note ? `<span class=${S.calibration_note.startsWith("Saved") ? "good" : "warn"}>${esc(S.calibration_note)}</span>` : "";
+  // metrics
+  const m = S.metrics, met = $("metrics"), msgs = $("metricMsgs");
+  if (m && m.scale_x != null) {
+    met.innerHTML = `<tr><td>Mode</td><td>${esc(m.mode)}</td><td>Largest residual</td><td>${res ? fmt(Math.max(...res), 2) + " mm" : "–"}</td></tr>
+      <tr><td>Page X scale</td><td>${fmt(m.scale_x, 4)}</td><td>Page Y scale</td><td>${fmt(m.scale_y, 4)}</td></tr>
+      <tr><td>Skew</td><td>${fmt(m.skew_deg, 2)}°</td><td>Rotation</td><td>${fmt(m.rotation_deg, 2)}°</td></tr>
+      <tr><td>Mirrored</td><td>${m.mirrored ? "yes" : "no"}</td><td>expected</td><td>${m.expected_det_sign == null ? "–" : (m.expected_det_sign < 0 ? "yes" : "no")}</td></tr>`;
+  } else met.innerHTML = "<tr><td class=small>Set the marks to see the transform.</td></tr>";
+  msgs.innerHTML = m ? [...m.refusals.map(x => `<div class=bad>✖ ${esc(x)}</div>`), ...m.warnings.map(x => `<div class=warn>⚠ ${esc(x)}</div>`)].join("") : "";
+  const canCut = connected && !busy && S.transform && m && !m.refusals.length;
+  $("btnCut").disabled = !canCut; $("btnPen").disabled = !canCut;
+  $("btnCorner").disabled = !connected || busy || !S.transform;
+  $("btnStop").disabled = !busy;
+  $("btnReload").disabled = busy;
+  const pr = S.progress;
+  $("prog").style.width = pr[1] ? (100 * pr[0] / pr[1]) + "%" : "0";
+  $("cutStatus").textContent = busy ? `${S.busy}: ${pr[0]} / ${pr[1]} commands sent` : (S.last_cut ? `Last ${S.last_cut.kind}: ${S.last_cut.status} (${S.last_cut.sent}/${S.last_cut.total})` : "");
+  // drift
+  const dm = S.drift_marks;
+  $("driftFar").textContent = dm ? `mark ${dm[1]}` : "mark 4";
+  $("btnDriftFar").textContent = dm ? `Go to mark ${dm[1]}` : "Go to mark 4";
+  $("btnDrift").disabled = !connected || busy || !dm;
+  $("btnDriftFar").disabled = !connected || busy || !dm;
+  $("btnDriftHome").disabled = !connected || busy || !dm;
+  const ld = S.last_drift;
+  const ran = ld && S.last_cut && S.last_cut.kind === "drift" && !busy;
+  $("driftAsk").style.display = ran && !ld.result ? "flex" : "none";
+  $("driftStatus").innerHTML = !ld ? (dm ? "" : "Register first.") :
+    (busy && S.busy === "drift" ? `Running ${ld.passes} passes…` :
+     ld.result === "still" ? `<span class=good>Still on the cross after ${ld.passes} passes.</span> Logged.` :
+     ld.result === "moved" ? `<span class=bad>The paper moved.</span> Logged. Reload the sheet (rollers on the grit, paper flat) and register again.` :
+     "Look at the tip over mark 1. Use “Go to mark 4” to check the far corner too, then answer.");
+  // files
+  $("cardFiles").style.display = j.folder || j.pdf ? "block" : "none";
+  $("btnOpenCur").disabled = !j.folder; $("btnPrintCur").disabled = !j.pdf;
+  $("logpath").textContent = S.log ? "Session log: " + S.log : "";
+  // preview dynamic layer
+  if (dyn && JOB) {
+    dyn.innerHTML = "";
+    for (let i = 1; i <= nMarks; i++) {
+      const g = $("mark" + i); if (!g) continue;
+      g.setAttribute("class", i === nm ? "pulse" : "");
+      g.setAttribute("opacity", S.marks_units[i-1] ? 0.45 : (S.mode && !req.includes(i) ? 0.6 : 1));
+    }
+    if (S.head_true_on_page) { const h = S.head_true_on_page; el("circle", {cx:h[0], cy:h[1], r:1.6, fill:"#1a8a3a", opacity:0.8}, dyn); }
+    if (S.head_on_page) { const h = S.head_on_page; el("circle", {cx:h[0], cy:h[1], r:2.5, fill:"none", stroke:"#000", "stroke-width":0.5}, dyn);
+      el("line", {x1:h[0]-4, x2:h[0]+4, y1:h[1], y2:h[1], stroke:"#000", "stroke-width":0.3}, dyn); el("line", {x1:h[0], x2:h[0], y1:h[1]-4, y2:h[1]+4, stroke:"#000", "stroke-width":0.3}, dyn); }
+  }
+}
+
+(async function init() {
+  renderSteps();
+  S = await (await fetch("/api/state")).json();
+  if (S.job) { await loadJob(); show("job"); } else { show("library"); }
+  setInterval(async () => { S = await (await fetch("/api/state")).json(); render(); }, 700);
+})();
+</script>
+</body>
+</html>

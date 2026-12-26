@@ -1,0 +1,74 @@
+# vevor-linux-cutter
+
+Drives a VEVOR SK720T USB vinyl cutter (VID:PID `0483:5750`, HPGL, no
+optical eye, no contour-cut support) from Linux.
+
+- `vevor-cut/src/vevor-cut.c`: C libusb sender. Writes HPGL to bulk OUT
+  endpoint 0x02 in 16-byte chunks. It wraps every file in a prelude
+  (`PU0,0; IN; PA;`) and a trailer (`PU0,0;`), so each call starts and ends
+  at the origin. OUT only: it never reads from the device.
+- `inkcut-patches/device/`: modules copied into a pip-installed Inkcut 2.1.7
+  by `scripts/patch-inkcut-calibration.sh` (three-cut calibration wizard).
+  `scripts/patch-inkcut-vevor-transport.sh` adds the `VEVOR USB` transport,
+  which spools HPGL and runs `vevor-cut --force FILE`.
+- `docs/calibration-audit.md`: what works and what does not in the wizard.
+- `docs/print-and-cut.md`: design for print-then-cut with manual 3-point
+  registration. `docs/hardware-test-script.md`: a guide for checking your own
+  cutter (results from the tested SK720T are in the design's status note).
+- `pnc/`: `vevor-pnc`, the print-and-cut tool (stdlib Python, plus pyusb for
+  the cutter). `svgjob` (SVG to page-mm polylines, marks, seam check),
+  `affine`, `toolpath` (order, overcut, blade offset), `hpgl`, `usbcutter`
+  (`Cutter` interface, `UsbCutter` on pyusb, `SimulatedCutter`), `session`
+  (tracked position, marks, jog, cut thread), `server` + `static/index.html`
+  (local page on 127.0.0.1:8765), `simulate`, `preview` (PNG without
+  libraries), `library` (job folders in `~/Stickers/jobs/` or
+  `$VEVOR_JOBS_DIR`, `lp` print command, `xdg-open`; runners injectable).
+  Registration: 4 corner marks (1 TL, 2 TR, 3 BL, 4 BR; old 3-mark sheets
+  work), quick (marks 1+4, similarity + saved `machine_calibration`) or full
+  (least squares, residuals, saves the calibration). Demo jobs in
+  `test-svg/jobs/`. Launcher `scripts/vevor-pnc` (runs `uv run --with pyusb`),
+  installed by `scripts/install-pnc.sh` as a symlink in `~/.local/bin`.
+  Config `~/.config/vevor-pnc/config.json`, logs
+  `~/.local/state/vevor-pnc/` (`VEVOR_PNC_CONFIG_DIR`/`VEVOR_PNC_STATE_DIR`
+  override them, as the tests do).
+- `crafts/`: `vevor-crafts`, paper crafts as print-and-cut jobs (see
+  `crafts/README.md`). Images and texts come from the user's own config
+  directory, never from the repo.
+- Cutter facts used by pnc: usblp (`/dev/usb/lp*`) gives EIO, so raw libusb
+  is used (interface 0, bulk OUT 0x02). There's no position readback, and the
+  position survives reconnects. Machine +X is paper feed (down the page) and
+  +Y is across the page: the axes are swapped against the SVG.
+
+## Build, install, test
+
+- Build the sender: `./scripts/build-vevor-cut.sh` (needs
+  `libusb-1.0-0-dev`; it also copies the binary to `~/.local/bin`).
+- Inkcut venv: `./scripts/setup-inkcut.sh` then the two patch scripts
+  (`./scripts/install.sh` does everything, including sudo steps).
+- Unit tests, pure Python, no Qt or Inkcut (calibration and pnc, ~3 s; pnc
+  tests use `SimulatedCutter` and a fake `usb` module, never the device):
+  `python3 -m unittest discover -s tests -v`
+- pnc demo job (made-up stickers): `scripts/generate-pnc-demo.py` writes
+  `test-svg/pnc-demo-letter*` (the PDF needs weasyprint).
+- Patch check in a throwaway venv (fresh Inkcut 2.1.7 from PyPI, patches
+  applied twice, imports, Cut 1 generation, `check-install.sh --no-hardware`,
+  headless Inkcut start): `./scripts/check-inkcut-patch.sh`
+- `scripts/check-install.sh` without `--no-hardware` rebuilds and overwrites
+  `~/.local/bin/vevor-cut` and runs `vevor-cut --info` (opens the USB
+  device). Automated runs should pass `--no-hardware`.
+
+## Conventions
+
+- Automated tests and tooling never talk to a real cutter or printer: use
+  `--sim` / `SimulatedCutter`, `vevor-cut --dry-run`, and an injected print
+  runner (`server.Printer(runner=...)`) or `serve --print-dry-run`.
+- Keep Inkcut settings (`~/.config/inkcut/`) out of tests: use a temporary
+  `HOME` when starting Inkcut, as `check-inkcut-patch.sh` does.
+- PyQt5 is pinned to 5.15.11 in `setup-inkcut.sh`: 5.15.12 segfaults when
+  the QApplication is created, so Inkcut never starts.
+- New print-and-cut work does not build on the Inkcut patches (see
+  `docs/print-and-cut.md`).
+- Keep the repo generic: no personal files, names, paths or photos. Example
+  paths use `~/Stickers/...` or `examples/...`.
+
+Machine-specific notes, if present, are in `.hyperbeam/notes/` (not tracked).

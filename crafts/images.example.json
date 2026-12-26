@@ -1,0 +1,17 @@
+{
+  "_comment": "Copy to ~/.config/vevor-crafts/images.json and point each role at an RGBA cutout (background removed). 'oval' crops a photo to an ellipse (box as fractions x0, y0, x1, y1); 'mirror' flips it. List roles with: vevor-crafts roles",
+  "person_reach": "~/Pictures/cutouts/reach.png",
+  "person_reach2": "~/Pictures/cutouts/reach-2.png",
+  "person_crouch": "~/Pictures/cutouts/crouch.png",
+  "person_beam": "~/Pictures/cutouts/beam.png",
+  "person_jump": "~/Pictures/cutouts/jump.png",
+  "person_slide": "~/Pictures/cutouts/slide.png",
+  "person_climb": {"path": "~/Pictures/cutouts/climb.png", "mirror": false},
+  "person_face": {"path": "~/Pictures/photos/face.jpg", "oval": [0, 0, 1, 0.72]},
+  "butterfly_open": "~/Pictures/cutouts/butterfly-open.png",
+  "butterfly_side": "~/Pictures/cutouts/butterfly-side.png",
+  "butterfly_side2": "~/Pictures/cutouts/butterfly-side-2.png",
+  "butterfly_owl": "~/Pictures/cutouts/butterfly-brown.png",
+  "butterfly_owl2": "~/Pictures/cutouts/butterfly-brown-2.png",
+  "butterfly_blue": "~/Pictures/cutouts/butterfly-blue.png"
+}

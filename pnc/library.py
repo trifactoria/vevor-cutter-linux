@@ -1,0 +1,231 @@
+"""The job library (~/Stickers/jobs, or $VEVOR_JOBS_DIR), opening a job's
+folder, and printing its PDF.
+
+One folder per job, <YYYY-MM-DD>-<slug>/, holding job.json, print.pdf,
+cut.svg and preview.png (the format the sticker-sheet maker writes).
+
+Commands are run through an injectable runner, so the tests build the `lp`
+command without running it.
+"""
+
+import json
+import os
+import re
+import subprocess
+from dataclasses import dataclass, field
+from pathlib import Path
+
+DEFAULT_PRINTER = "EPSON_ET_4850_Series"
+QUALITIES = ("High", "Normal")
+DEFAULT_MEDIA = "Stationery"
+NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+OPTION_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+
+
+class LibraryError(ValueError):
+    pass
+
+
+def jobs_dir():
+    d = os.environ.get("VEVOR_JOBS_DIR")
+    return Path(d).expanduser() if d else Path.home() / "Stickers" / "jobs"
+
+
+@dataclass
+class JobRef:
+    svg: str
+    pdf: str = None
+    folder: str = None
+    preview: str = None
+    meta: dict = field(default_factory=dict)
+
+
+def _read_meta(folder):
+    p = Path(folder) / "job.json"
+    if not p.exists():
+        return None
+    try:
+        with open(p) as fh:
+            meta = json.load(fh)
+    except (OSError, ValueError) as e:
+        raise LibraryError(f"{p}: {e}")
+    if not isinstance(meta, dict):
+        raise LibraryError(f"{p}: not a JSON object")
+    return meta
+
+
+def _in_folder(folder, name, default):
+    """A file named in job.json, kept inside the job folder."""
+    name = name or default
+    p = (Path(folder) / name).resolve()
+    if Path(folder).resolve() not in p.parents:
+        raise LibraryError(f"job.json names {name!r}, which is outside the job folder")
+    return p
+
+
+def resolve(path):
+    """A job folder (with job.json, or with cut.svg), or an SVG file -> JobRef."""
+    from .session import find_pdf
+    p = Path(path).expanduser()
+    if p.is_dir():
+        meta = _read_meta(p) or {}
+        svg = _in_folder(p, meta.get("cut"), "cut.svg")
+        if not svg.exists():
+            raise LibraryError(f"{p}: no {svg.name}")
+        pdf = _in_folder(p, meta.get("print"), "print.pdf")
+        prev = _in_folder(p, meta.get("preview"), "preview.png")
+        return JobRef(str(svg), str(pdf) if pdf.exists() else None, str(p),
+                      str(prev) if prev.exists() else None, meta)
+    if not p.exists():
+        raise LibraryError(f"{p}: not found")
+    folder = p.parent if (p.parent / "job.json").exists() else None
+    meta = (_read_meta(folder) or {}) if folder else {}
+    pdf = find_pdf(p)
+    if folder and not pdf:
+        cand = _in_folder(folder, meta.get("print"), "print.pdf")
+        pdf = str(cand) if cand.exists() else None
+    return JobRef(str(p), pdf, str(folder) if folder else None, None, meta)
+
+
+def list_jobs(root=None):
+    """Job folders, newest first: [{id, name, created, stickers, ...}]."""
+    root = Path(root) if root else jobs_dir()
+    out = []
+    if not root.is_dir():
+        return out
+    for d in root.iterdir():
+        if not d.is_dir() or not NAME_RE.match(d.name):
+            continue
+        entry = {"id": d.name, "path": str(d), "name": d.name, "created": None, "stickers": None,
+                 "labels": None, "notes": "", "has_preview": False, "has_print": False,
+                 "has_cut": False, "marks": None, "error": None}
+        try:
+            meta = _read_meta(d)
+            if meta is None and not (d / "cut.svg").exists():
+                continue
+            meta = meta or {}
+            entry.update(name=str(meta.get("name") or d.name), created=meta.get("created"),
+                         stickers=meta.get("stickers"), labels=meta.get("labels"),
+                         notes=meta.get("notes") or "",
+                         marks=len(meta["marks_in"]) if isinstance(meta.get("marks_in"), list) else None)
+            entry["has_preview"] = _in_folder(d, meta.get("preview"), "preview.png").exists()
+            entry["has_print"] = _in_folder(d, meta.get("print"), "print.pdf").exists()
+            entry["has_cut"] = _in_folder(d, meta.get("cut"), "cut.svg").exists()
+        except LibraryError as e:
+            entry["error"] = str(e)
+        if not entry["created"]:
+            # No date in job.json: the folder name's date, else its mtime.
+            m = re.match(r"(\d{4}-\d{2}-\d{2})", d.name)
+            entry["created"] = m.group(1) if m else _iso_mtime(d)
+        out.append(entry)
+    out.sort(key=lambda e: (str(e["created"]), e["id"]), reverse=True)
+    return out
+
+
+def _iso_mtime(p):
+    import time
+    return time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(p.stat().st_mtime))
+
+
+def job_folder(job_id, root=None):
+    """Library id (a folder name) -> folder path; no path tricks allowed."""
+    root = Path(root) if root else jobs_dir()
+    if not isinstance(job_id, str) or not NAME_RE.match(job_id):
+        raise LibraryError(f"bad job id {job_id!r}")
+    d = root / job_id
+    if not d.is_dir():
+        raise LibraryError(f"no job {job_id!r} in {root}")
+    return d
+
+
+# ---------------------------------------------------------------- commands
+
+def default_runner(cmd, timeout=30):
+    """Run a command and capture its output: (returncode, stdout, stderr)."""
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    return r.returncode, r.stdout, r.stderr
+
+
+def default_spawner(cmd):
+    """Start a command and don't wait (xdg-open)."""
+    subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, start_new_session=True)
+
+
+def open_folder(folder, spawner=None):
+    folder = Path(folder)
+    if not folder.is_dir():
+        raise LibraryError(f"{folder}: not a folder")
+    cmd = ["xdg-open", str(folder)]
+    try:
+        (spawner or default_spawner)(cmd)
+    except OSError as e:
+        raise LibraryError(f"xdg-open failed: {e}")
+    return cmd
+
+
+def parse_media_types(lpoptions_out):
+    """`lpoptions -p P -l` output -> (all MediaType choices, the default)."""
+    for line in lpoptions_out.splitlines():
+        key, _, choices = line.partition(":")
+        if key.split("/")[0].strip() == "MediaType":
+            vals = choices.split()
+            default = next((v[1:] for v in vals if v.startswith("*")), None)
+            return [v.lstrip("*") for v in vals], default
+    return [], None
+
+
+def media_choices(printer, runner=None):
+    """Stationery plus the matte/glossy photo types the printer lists."""
+    try:
+        code, out, _ = (runner or default_runner)(["lpoptions", "-p", printer, "-l"])
+    except (OSError, subprocess.SubprocessError):
+        return [DEFAULT_MEDIA]
+    if code != 0:
+        return [DEFAULT_MEDIA]
+    vals, _ = parse_media_types(out)
+    photo = [v for v in vals if re.search(r"photo|matte|gloss", v, re.I)]
+    return [DEFAULT_MEDIA] + [v for v in photo if v != DEFAULT_MEDIA]
+
+
+def print_command(pdf, printer=DEFAULT_PRINTER, quality="High", media=DEFAULT_MEDIA, copies=1):
+    """The `lp` command for a label sheet: letter, actual size, colour."""
+    if quality not in QUALITIES:
+        raise LibraryError(f"quality must be one of {', '.join(QUALITIES)}")
+    if not OPTION_RE.match(str(media)):
+        raise LibraryError(f"bad media type {media!r}")
+    if not OPTION_RE.match(str(printer)):
+        raise LibraryError(f"bad printer name {printer!r}")
+    try:
+        copies = int(copies)
+    except (TypeError, ValueError):
+        raise LibraryError("copies must be a number")
+    if not 1 <= copies <= 10:
+        raise LibraryError("copies must be 1-10")
+    return ["lp", "-d", printer, "-n", str(copies),
+            "-o", "PageSize=Letter", "-o", "print-scaling=none",
+            "-o", f"cupsPrintQuality={quality}", "-o", "ColorModel=RGB",
+            "-o", f"MediaType={media}", str(pdf)]
+
+
+JOB_ID_RE = re.compile(r"request id is (\S+)")
+
+
+def print_pdf(pdf, printer=DEFAULT_PRINTER, quality="High", media=DEFAULT_MEDIA, copies=1,
+              runner=None, allowed_media=None):
+    """Send the PDF to the printer.  Returns {"job_id", "command", "output"};
+    raises LibraryError with lp's message on failure."""
+    pdf = Path(pdf)
+    if not pdf.is_file():
+        raise LibraryError(f"{pdf}: no print PDF")
+    if allowed_media is not None and media not in allowed_media:
+        raise LibraryError(f"media type {media!r} is not one of {', '.join(allowed_media)}")
+    cmd = print_command(pdf, printer, quality, media, copies)
+    try:
+        code, out, err = (runner or default_runner)(cmd)
+    except (OSError, subprocess.SubprocessError) as e:
+        raise LibraryError(f"lp failed: {e}")
+    if code != 0:
+        raise LibraryError(f"lp failed ({code}): {(err or out).strip()}")
+    m = JOB_ID_RE.search(out or "")
+    return {"job_id": m.group(1) if m else None, "command": cmd, "output": (out or "").strip()}

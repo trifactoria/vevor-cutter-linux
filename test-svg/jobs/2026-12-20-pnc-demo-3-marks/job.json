@@ -1,0 +1,25 @@
+{
+  "name": "Demo stickers (old 3-mark sheet)",
+  "created": "2026-12-20T10:00:00",
+  "page": "letter",
+  "labels": "2x-half-letter",
+  "marks_in": [
+    [
+      0.25,
+      0.25
+    ],
+    [
+      8.25,
+      0.25
+    ],
+    [
+      0.25,
+      10.75
+    ]
+  ],
+  "print": "print.pdf",
+  "cut": "cut.svg",
+  "preview": "preview.png",
+  "stickers": 6,
+  "notes": "made-up demo sheet, old layout"
+}
