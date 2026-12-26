@@ -519,14 +519,17 @@ def _stroke(el, inherited):
 
 
 def load_svg(path_or_text, marks_override=None, seam_y_in=None, seam_explicit=False,
-             seam_clearance_in=0.3, tol_mm=CHORD_TOL_MM, labels=None):
+             seam_clearance_in=0.3, tol_mm=CHORD_TOL_MM, labels=None, require_marks=True):
     """Parse the SVG.  Returns a Job, or raises JobError.
 
     Fold and score lines are never cut: paths whose stroke is green (green,
     lime, #008000, #00ff00, rgb(0,128,0)) or that carry data-fold (on the
     path or a parent group) go to Job.folds instead of Job.paths.
     labels: the job.json "labels" value; "none" (a plain sheet, no label
-    seam) turns the seam check off unless seam_explicit."""
+    seam) turns the seam check off unless seam_explicit.
+    require_marks=False (vinyl): no marks needed, nothing is skipped as a
+    mark, and an <svg> without a physical width/height is read at 96 px per
+    inch (its size is the viewBox's, or the paths' extent)."""
     parser = ET.XMLParser(target=ET.TreeBuilder(insert_comments=True))
     try:
         if isinstance(path_or_text, str) and path_or_text.lstrip().startswith("<"):
@@ -541,10 +544,21 @@ def load_svg(path_or_text, marks_override=None, seam_y_in=None, seam_explicit=Fa
 
     w_attr, h_attr = root.get("width"), root.get("height")
     vb = root.get("viewBox")
-    if not w_attr or not h_attr or w_attr.strip().endswith("%"):
+    no_size = not w_attr or not h_attr or w_attr.strip().endswith("%") or h_attr.strip().endswith("%")
+    if no_size and require_marks:
         raise JobError("the <svg> needs width and height with physical units (e.g. 8.5in, 215.9mm)")
-    width_mm = parse_length(w_attr, "width")
-    height_mm = parse_length(h_attr, "height")
+    vbv = [float(x) for x in NUM_RE.findall(vb)] if vb else None
+    if no_size:
+        # No physical size (vinyl): user units are px at 96 per inch, as in
+        # Inkscape and browsers.  The size is the viewBox's, if any.
+        if vbv and len(vbv) == 4 and vbv[2] > 0 and vbv[3] > 0:
+            width_mm, height_mm = vbv[2] * MM_PER["px"], vbv[3] * MM_PER["px"]
+        else:
+            width_mm = height_mm = None
+            vb = None
+    else:
+        width_mm = parse_length(w_attr, "width")
+        height_mm = parse_length(h_attr, "height")
     if vb:
         v = [float(x) for x in NUM_RE.findall(vb)]
         if len(v) != 4 or v[2] <= 0 or v[3] <= 0:
@@ -641,7 +655,9 @@ def load_svg(path_or_text, marks_override=None, seam_y_in=None, seam_explicit=Fa
         "legacy squares": list(squares.values()),
     }
     skip = set()
-    if marks_override:
+    if not require_marks:
+        marks, source = [], "none (vinyl)"
+    elif marks_override:
         marks = list(marks_override)
         source = "override (--marks)"
     elif sorted(data_marks) in ([1, 2, 3], [1, 2, 3, 4]):
@@ -667,7 +683,8 @@ def load_svg(path_or_text, marks_override=None, seam_y_in=None, seam_explicit=Fa
     else:
         detail = ", ".join(f"{k}: {len(v) if v else 0}" for k, v in found.items() if k != "override")
         raise JobError(f"need 3 or 4 registration marks; found {detail}")
-    skip |= set(cross)  # crosshair paths are never cut, whatever the mark source
+    if require_marks:
+        skip |= set(cross)  # crosshair paths are never cut, whatever the mark source
 
     paths = []
     for k, (el, tag, subs) in enumerate(elements):
@@ -683,6 +700,9 @@ def load_svg(path_or_text, marks_override=None, seam_y_in=None, seam_explicit=Fa
             paths.append(CutPath(pts, closed, len(paths), el.get("id") or tag))
     if not paths:
         raise JobError("no cut paths in the SVG")
+    if width_mm is None:
+        x0, y0, x1, y1 = _bbox([p for c in paths for p in c.points])
+        width_mm, height_mm = max(x1, 0.0), max(y1, 0.0)
 
     job = Job(width_mm, height_mm, paths, [tuple(m) for m in marks], source, found, folds=folds)
     if seam_explicit or (job.is_letter and labels != "none"):

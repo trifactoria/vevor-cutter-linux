@@ -48,6 +48,12 @@ DEFAULTS = {
     "residual_limit_mm": 0.5,
     "drift_passes": 5,
     "printer": "EPSON_ET_4850_Series",
+    # v3: the machine's absolute scale per axis and skew, from the calibrate-size
+    # sheet (full registration, printed at actual size).  Used by vinyl jobs.
+    "true_size_calibration": None,
+    # vinyl jobs: where the design goes, from the origin (mm, right and down)
+    "vinyl_offset_mm": [10, 10],
+    "weed_margin_mm": 3,
 }
 
 
@@ -96,14 +102,18 @@ def page_vectors(cfg):
 
 
 def parse_fake(s):
-    """'rot=1.5,dx=20,dy=15,sx=1.01,sy=0.99,mx=1.004,mskew=0.002,noise=0.2' -> dict."""
-    out = {"rot": 0.0, "dx": 0.0, "dy": 0.0, "sx": 1.0, "sy": 1.0, "mx": 1.0, "mskew": 0.0, "noise": 0.0}
+    """'rot=1.5,dx=20,dy=15,sx=1.01,sy=0.99,mx=1.004,my=0.99,mskew=0.002,noise=0.2' -> dict.
+
+    sx/sy: the printed page's scale; mx/my/mskew: the machine's own scale per
+    axis and its shear (vinyl true size)."""
+    out = {"rot": 0.0, "dx": 0.0, "dy": 0.0, "sx": 1.0, "sy": 1.0, "mx": 1.0, "my": 1.0, "mskew": 0.0,
+           "noise": 0.0}
     for part in (s or "").split(","):
         if not part.strip():
             continue
         k, _, v = part.partition("=")
         k = k.strip()
         if k not in out:
-            raise ValueError(f"--fake: unknown key {k!r} (rot, dx, dy, sx, sy, mx, mskew, noise)")
+            raise ValueError(f"--fake: unknown key {k!r} (rot, dx, dy, sx, sy, mx, my, mskew, noise)")
         out[k] = float(v)
     return out

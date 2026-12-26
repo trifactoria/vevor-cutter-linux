@@ -70,7 +70,7 @@ def run(job, cfg, out_dir, pdf=None, fake=None, picked=None, pen_test=False, see
     if fake is not None:
         f = cfgmod.parse_fake(fake) if isinstance(fake, str) else fake
         true = affine.from_params(f["rot"], f["dx"], f["dy"], f["sx"], f["sy"], upm, pr, pd,
-                                  f.get("mx", 1.0), f.get("mskew", 0.0))
+                                  f.get("mx", 1.0), f.get("mskew", 0.0), f.get("my", 1.0))
         rng = random.Random(seed)
         picked = []
         for m in job.marks:

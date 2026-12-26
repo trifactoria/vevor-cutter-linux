@@ -1,0 +1,35 @@
+{
+  "name": "Calibrate size",
+  "kind": "calibrate-size",
+  "page": "letter",
+  "paper": "plain",
+  "description": "Measures your cutter's real size per axis and its skew, so vinyl cuts come out at true size and square. Print once, register all 4 marks in Full mode, done.",
+  "steps": [
+    "Print the sheet at actual size (no scaling). Check the square with a ruler: it should be 100 mm.",
+    "Load it on the cutter like any printed job and set the panel origin at the top-left corner.",
+    "Choose Full registration and set all 4 marks carefully, as close to the centres as you can.",
+    "When the 4th mark is set, the true-size calibration is saved (shown on this page).",
+    "Optional: cut the 100 mm test square on scrap vinyl and type what your ruler says."
+  ],
+  "marks_in": [
+    [
+      0.5906,
+      0.5906
+    ],
+    [
+      7.874,
+      0.5906
+    ],
+    [
+      0.5906,
+      10.0394
+    ],
+    [
+      7.874,
+      10.0394
+    ]
+  ],
+  "print": "print.pdf",
+  "cut": "cut.svg",
+  "preview": "preview.png"
+}

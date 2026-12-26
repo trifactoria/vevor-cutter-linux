@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="215.9mm" height="279.4mm" viewBox="0 0 215.9 279.4">
+<!-- registration crosshair centres (in): (0.5906,0.5906), (7.8740,0.5906), (0.5906,10.0394), (7.8740,10.0394) -->
+<path data-pnc-mark="1" fill="none" stroke="blue" stroke-width="0.25" d="M10.0,15.0 H20.0 M15.0,10.0 V20.0"/>
+<path data-pnc-mark="2" fill="none" stroke="blue" stroke-width="0.25" d="M195.0,15.0 H205.0 M200.0,10.0 V20.0"/>
+<path data-pnc-mark="3" fill="none" stroke="blue" stroke-width="0.25" d="M10.0,255.0 H20.0 M15.0,250.0 V260.0"/>
+<path data-pnc-mark="4" fill="none" stroke="blue" stroke-width="0.25" d="M195.0,255.0 H205.0 M200.0,250.0 V260.0"/>
+<path id="reference-square" fill="none" stroke="red" stroke-width="0.25" d="M57.95,95.0 H157.95 V195.0 H57.95 Z"/>
+</svg>

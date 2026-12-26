@@ -21,5 +21,12 @@
   "cut": "cut.svg",
   "preview": "preview.png",
   "stickers": 6,
-  "notes": "made-up demo sheet, old layout"
+  "notes": "made-up demo sheet, old layout",
+  "paper": "labels-2x-half-letter",
+  "description": "Made-up demo stickers: six shapes on two half-letter labels.",
+  "steps": [
+    "Print on a letter sheet of 2 half-letter labels, actual size.",
+    "Load it face up, panel origin at the top-left corner.",
+    "Register the crosshairs, then kiss cut."
+  ]
 }

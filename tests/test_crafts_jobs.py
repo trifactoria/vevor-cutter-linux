@@ -54,6 +54,13 @@ class Jobs(unittest.TestCase):
             self.assertEqual(job["instructions"], "instructions.pdf")
         self.assertEqual(json.loads((self.jobs["card"] / "job.json").read_text())["labels"], "none")
         self.assertEqual(json.loads((self.jobs["cover"] / "job.json").read_text())["labels"], "2x-half-letter")
+        paper = {n: json.loads((f / "job.json").read_text())["paper"] for n, f in self.jobs.items()}
+        self.assertEqual(paper, {"card": "cardstock-80lb", "cover": "labels-2x-half-letter",
+                                 "flexagon": "plain", "dodeca": "cardstock-65lb"})
+        for name, folder in self.jobs.items():
+            job = json.loads((folder / "job.json").read_text())
+            self.assertTrue(job["description"], name)
+            self.assertGreaterEqual(len(job["steps"]), 3, name)
 
     def test_pdfs_are_letter(self):
         for name, folder in self.jobs.items():

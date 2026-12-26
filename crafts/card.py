@@ -424,11 +424,23 @@ def build(images, out_dir=None, date=None, dpi=DPI, spec=None):
                "mountain at its front edge, valley at its bottom (green, dashed = mountain). Red open paths "
                "are slits and figure outlines (open along the figure's base); vevor-pnc skips the green "
                "fold lines. The slits cross y = 5.5 on purpose: no label seam on cardstock."),
-        instructions=card_instructions(page, sheet, lay, spec), date=date, out_dir=out_dir, dpi=dpi)
+        instructions=card_instructions(page, sheet, lay, spec), date=date, out_dir=out_dir, dpi=dpi,
+        paper="cardstock-80lb",
+        description="A pop-up Christmas card: the figures stand up on steps when the card opens.",
+        steps=["Print on 80 lb cardstock, one side, actual size.",
+               "Cut through (slits and figure outlines; the green fold lines are not cut).",
+               "Fold the card in half at the middle (valley).",
+               "Push each step forward: valley at its top and bottom, mountain at its front edge.",
+               "Add the cover sticker from the cover job. See instructions.pdf for pictures."])
     cpage, csheet, stickers = render_cover(images, dpi, spec)
     cover = write_job(
         "xmas-card-cover", spec.cover_name, cpage, csheet, kind="card",
         labels="2x-half-letter", stickers=stickers,
         notes="Half-letter label sheet. Top label: the card cover (rounded rectangle). Bottom label: extras.",
-        instructions=cover_instructions(spec), date=date, out_dir=out_dir, dpi=dpi, seam=True)
+        instructions=cover_instructions(spec), date=date, out_dir=out_dir, dpi=dpi, seam=True,
+        paper="labels-2x-half-letter",
+        description="The card's front cover sticker, plus extra stickers, on a half-letter label sheet.",
+        steps=["Print on a letter sheet of 2 half-letter labels, actual size.",
+               "Kiss cut: through the label, not the backing.",
+               "Stick the big rounded rectangle on the outside of the card's top half."])
     return card, cover

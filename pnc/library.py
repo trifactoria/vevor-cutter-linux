@@ -15,6 +15,11 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import papers
+
+BUILTIN_DIR = Path(__file__).parent / "builtin"
+BUILTIN_PREFIX = "builtin-"
+BUILTIN_ORDER = ("calibrate-size", "test-square-100mm")
 DEFAULT_PRINTER = "EPSON_ET_4850_Series"
 QUALITIES = ("High", "Normal")
 DEFAULT_MEDIA = "Stationery"
@@ -87,8 +92,42 @@ def resolve(path):
     return JobRef(str(p), pdf, str(folder) if folder else None, None, meta)
 
 
+def _entry(d, job_id):
+    """One library card, or None if the folder is not a job."""
+    entry = {"id": job_id, "path": str(d), "name": d.name, "created": None, "stickers": None,
+             "labels": None, "paper": None, "paper_label": None, "kind": None, "description": "",
+             "steps": [], "notes": "", "has_preview": False, "has_print": False, "has_cut": False,
+             "has_instructions": False, "marks": None, "builtin": job_id.startswith(BUILTIN_PREFIX),
+             "error": None}
+    try:
+        meta = _read_meta(d)
+        if meta is None and not (d / "cut.svg").exists():
+            return None
+        meta = meta or {}
+        paper = papers.paper_of(meta)
+        steps = meta.get("steps")
+        entry.update(name=str(meta.get("name") or d.name), created=meta.get("created"),
+                     stickers=meta.get("stickers"), labels=meta.get("labels"), paper=paper,
+                     paper_label=papers.PAPERS[paper]["label"] if paper else None,
+                     kind=meta.get("kind"), notes=meta.get("notes") or "",
+                     description=str(meta.get("description") or meta.get("notes") or ""),
+                     steps=[str(s) for s in steps] if isinstance(steps, list) else [],
+                     marks=len(meta["marks_in"]) if isinstance(meta.get("marks_in"), list) else None)
+        entry["has_preview"] = _in_folder(d, meta.get("preview"), "preview.png").exists()
+        entry["has_print"] = _in_folder(d, meta.get("print"), "print.pdf").exists()
+        entry["has_cut"] = _in_folder(d, meta.get("cut"), "cut.svg").exists()
+        entry["has_instructions"] = _in_folder(d, meta.get("instructions"), "instructions.pdf").exists()
+    except LibraryError as e:
+        entry["error"] = str(e)
+    if not entry["created"]:
+        # No date in job.json: the folder name's date, else its mtime.
+        m = re.match(r"(\d{4}-\d{2}-\d{2})", d.name)
+        entry["created"] = m.group(1) if m else _iso_mtime(d)
+    return entry
+
+
 def list_jobs(root=None):
-    """Job folders, newest first: [{id, name, created, stickers, ...}]."""
+    """Job folders, newest first: [{id, name, created, paper, description, ...}]."""
     root = Path(root) if root else jobs_dir()
     out = []
     if not root.is_dir():
@@ -96,30 +135,38 @@ def list_jobs(root=None):
     for d in root.iterdir():
         if not d.is_dir() or not NAME_RE.match(d.name):
             continue
-        entry = {"id": d.name, "path": str(d), "name": d.name, "created": None, "stickers": None,
-                 "labels": None, "notes": "", "has_preview": False, "has_print": False,
-                 "has_cut": False, "marks": None, "error": None}
-        try:
-            meta = _read_meta(d)
-            if meta is None and not (d / "cut.svg").exists():
-                continue
-            meta = meta or {}
-            entry.update(name=str(meta.get("name") or d.name), created=meta.get("created"),
-                         stickers=meta.get("stickers"), labels=meta.get("labels"),
-                         notes=meta.get("notes") or "",
-                         marks=len(meta["marks_in"]) if isinstance(meta.get("marks_in"), list) else None)
-            entry["has_preview"] = _in_folder(d, meta.get("preview"), "preview.png").exists()
-            entry["has_print"] = _in_folder(d, meta.get("print"), "print.pdf").exists()
-            entry["has_cut"] = _in_folder(d, meta.get("cut"), "cut.svg").exists()
-        except LibraryError as e:
-            entry["error"] = str(e)
-        if not entry["created"]:
-            # No date in job.json: the folder name's date, else its mtime.
-            m = re.match(r"(\d{4}-\d{2}-\d{2})", d.name)
-            entry["created"] = m.group(1) if m else _iso_mtime(d)
-        out.append(entry)
+        entry = _entry(d, d.name)
+        if entry:
+            out.append(entry)
     out.sort(key=lambda e: (str(e["created"]), e["id"]), reverse=True)
     return out
+
+
+def list_builtin():
+    """The projects shipped with the tool (calibrate size, test square)."""
+    out = []
+    for name in BUILTIN_ORDER:
+        d = BUILTIN_DIR / name
+        if d.is_dir():
+            e = _entry(d, BUILTIN_PREFIX + name)
+            if e:
+                out.append(e)
+    return out
+
+
+def job_entry(job_id):
+    """The library card of one job (for the project page)."""
+    d = job_folder(job_id)
+    e = _entry(d, job_id)
+    if e is None:
+        raise LibraryError(f"{d}: not a job folder")
+    return e
+
+
+def instructions_pdf(folder):
+    meta = _read_meta(folder) or {}
+    p = _in_folder(folder, meta.get("instructions"), "instructions.pdf")
+    return str(p) if p.exists() else None
 
 
 def _iso_mtime(p):
@@ -129,9 +176,11 @@ def _iso_mtime(p):
 
 def job_folder(job_id, root=None):
     """Library id (a folder name) -> folder path; no path tricks allowed."""
-    root = Path(root) if root else jobs_dir()
     if not isinstance(job_id, str) or not NAME_RE.match(job_id):
         raise LibraryError(f"bad job id {job_id!r}")
+    if job_id.startswith(BUILTIN_PREFIX) and job_id[len(BUILTIN_PREFIX):] in BUILTIN_ORDER:
+        return BUILTIN_DIR / job_id[len(BUILTIN_PREFIX):]
+    root = Path(root) if root else jobs_dir()
     d = root / job_id
     if not d.is_dir():
         raise LibraryError(f"no job {job_id!r} in {root}")

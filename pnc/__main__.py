@@ -1,9 +1,10 @@
 """vevor-pnc command line.
 
     vevor-pnc serve [JOB] [--pdf PRINT.pdf] [--marks ...] [--sim] [--port N] [--no-open]
-                    [--jobs DIR] [--print-dry-run]
+                    [--jobs DIR] [--print-dry-run] [--vinyl]
         JOB: a job folder (job.json, cut.svg, print.pdf) or a cut SVG.
         No JOB: the page opens on the job library (~/Stickers/jobs).
+        --vinyl: JOB is any SVG, cut at true size with no marks.
     vevor-pnc simulate JOB [--pdf ...] (--fake SPEC | --picked ... | --log FILE) [--mode quick|full]
                        [--cal RATIO,SKEW] --out DIR
     vevor-pnc check-svg JOB
@@ -14,7 +15,7 @@ import argparse
 import os
 import sys
 
-from . import config as cfgmod, library, svgjob
+from . import config as cfgmod, library, papers, svgjob
 
 
 def _ref(args):
@@ -24,9 +25,10 @@ def _ref(args):
 def _job(args, cfg):
     marks = svgjob.parse_marks_arg(args.marks) if args.marks else None
     ref = _ref(args)
+    paper = papers.paper_of(ref.meta)
     return svgjob.load_svg(ref.svg, marks_override=marks, seam_y_in=cfg.get("seam_y_in", 5.5),
                            seam_clearance_in=cfg.get("seam_clearance_in", 0.3),
-                           labels=(ref.meta or {}).get("labels"))
+                           labels=papers.labels_arg(paper) if paper else None)
 
 
 def _pdf(args):
@@ -36,6 +38,19 @@ def _pdf(args):
 
 
 def cmd_check(args, cfg):
+    if args.vinyl:
+        try:
+            job = svgjob.load_svg(args.svg, labels="none", require_marks=False)
+        except svgjob.JobError as e:
+            print(f"error: {e}")
+            return 1
+        xs = [p[0] for path in job.paths for p in path.points]
+        ys = [p[1] for path in job.paths for p in path.points]
+        w, h = max(xs) - min(xs), max(ys) - min(ys)
+        print(f"svg size: {job.width_mm:.2f} x {job.height_mm:.2f} mm")
+        print(f"design (cut paths): {w:.2f} x {h:.2f} mm = {w / 25.4:.3f} x {h / 25.4:.3f} in, "
+              f"{len(job.paths)} paths")
+        return 0
     try:
         job = _job(args, cfg)
     except svgjob.JobError as e:
@@ -130,7 +145,11 @@ def cmd_serve(args, cfg):
     if args.port:
         cfg["port"] = args.port
     marks = svgjob.parse_marks_arg(args.marks) if args.marks else None
-    sess = Session(cfg, args.svg, _pdf(args) if args.svg else None, marks)
+    if args.vinyl and not args.svg:
+        print("--vinyl needs an SVG (or open one from the page's Vinyl card)", file=sys.stderr)
+        return 2
+    sess = Session(cfg, args.svg, None if args.vinyl else (_pdf(args) if args.svg else None), marks,
+                   vinyl=args.vinyl)
     if sess.job_error:
         print(f"warning: {sess.job_error}", file=sys.stderr)
     if args.sim:
@@ -159,6 +178,8 @@ def main(argv=None):
     p.add_argument("--jobs", help="job library folder (default ~/Stickers/jobs or $VEVOR_JOBS_DIR)")
     p.add_argument("--print-dry-run", action="store_true",
                    help="Print shows the lp command instead of running it")
+    p.add_argument("--vinyl", action="store_true",
+                   help="JOB is any SVG: cut it at true size from the origin (no print, no marks)")
 
     p = sub.add_parser("simulate", help="cut with no cutter: write job.hpgl, preview.png, report.json")
     job_args(p)
@@ -175,6 +196,7 @@ def main(argv=None):
     p = sub.add_parser("check-svg", help="print what the tool finds in the SVG")
     p.add_argument("svg", metavar="JOB")
     p.add_argument("--marks")
+    p.add_argument("--vinyl", action="store_true", help="any SVG, no marks: print its true size")
 
     p = sub.add_parser("jobs", help="list the job library")
     p.add_argument("--jobs", help="job library folder")
