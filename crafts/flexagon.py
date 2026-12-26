@@ -281,4 +281,11 @@ def build(images, out_dir=None, date=None, dpi=DPI, spec=None):
                "pictures out) and glue the halves. Green solid lines are the triangle hinges (score or "
                "crease by hand). Face mapping from crafts/flexmodel.py: picture 1 on top after folding, "
                "2 after one pinch flex from the top, 3 after two."),
-        instructions=inst, date=date, out_dir=out_dir, dpi=dpi)
+        instructions=inst, date=date, out_dir=out_dir, dpi=dpi,
+        paper="plain",
+        description="Two trihexaflexagons: paper hexagons that flex to show three pictures.",
+        steps=["Print on plain paper (20-24 lb), actual size.",
+               "Cut through (the green fold lines are not cut).",
+               "Fold each strip along its long middle line, pictures out, and glue the halves.",
+               "Crease the triangle hinges and fold each strip into a hexagon as instructions.pdf shows.",
+               "Pinch and flex. See instructions.pdf for pictures."])

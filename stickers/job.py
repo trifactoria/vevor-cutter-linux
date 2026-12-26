@@ -9,6 +9,15 @@ from PIL import Image, ImageDraw
 from . import layout as L
 
 
+STICKER_STEPS = [
+    "Print on a letter sheet of 2 half-letter labels, actual size.",
+    "Load the printed sheet face up, set the panel origin at its top-left corner.",
+    "Register the 4 crosshairs (Quick is fine once the machine is calibrated).",
+    "Kiss cut: through the label, not the backing.",
+    "Peel the stickers.",
+]
+
+
 class LayoutError(Exception):
     pass
 
@@ -111,6 +120,9 @@ def write_job(folder, name, placed, notes="", created=None, blank_preview=False)
     job = {"name": name, "created": created.isoformat(), "page": "letter",
            "labels": "2x-half-letter", "marks_in": [list(m) for m in L.MARKS_IN],
            "print": "print.pdf", "cut": "cut.svg", "preview": "preview.png",
-           "stickers": len(placed), "notes": notes}
+           "stickers": len(placed), "notes": notes,
+           "paper": "labels-2x-half-letter",
+           "description": notes or f"Sticker sheet: {len(placed)} stickers on two half-letter labels.",
+           "steps": STICKER_STEPS}
     (folder / "job.json").write_text(json.dumps(job, indent=2) + "\n")
     return job

@@ -152,9 +152,50 @@ def job_folder(folder, centres, name, created, notes):
     preview_png(folder / "cut.svg", folder / "print.pdf", folder / "preview.png")
     meta = {"name": name, "created": created, "page": "letter", "labels": "2x-half-letter",
             "marks_in": [list(c) for c in centres], "print": "print.pdf", "cut": "cut.svg",
-            "preview": "preview.png", "stickers": len(stickers()), "notes": notes}
+            "preview": "preview.png", "stickers": len(stickers()), "notes": notes,
+            "paper": "labels-2x-half-letter",
+            "description": "Made-up demo stickers: six shapes on two half-letter labels.",
+            "steps": ["Print on a letter sheet of 2 half-letter labels, actual size.",
+                      "Load it face up, panel origin at the top-left corner.",
+                      "Register the crosshairs, then kiss cut."]}
     (folder / "job.json").write_text(json.dumps(meta, indent=2) + "\n")
     return has_pdf
+
+
+def star_points(cx, cy, r_out, r_in, n=5):
+    pts = []
+    for i in range(2 * n):
+        r = r_out if i % 2 == 0 else r_in
+        a = math.pi * i / n - math.pi / 2
+        pts.append((cx + r * math.cos(a), cy + r * math.sin(a)))
+    return pts
+
+
+def vinyl_job(folder):
+    """A made-up vinyl job (no print, no marks): a star and a ring, in px
+    user units at 96/in, as an Inkscape drawing would be."""
+    folder.mkdir(parents=True, exist_ok=True)
+    star = star_points(150, 150, 140, 60)
+    d = "M" + " L".join(f"{x:.2f},{y:.2f}" for x, y in star) + " Z"
+    (folder / "cut.svg").write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="420" height="300" viewBox="0 0 420 300">\n'
+        f'<path fill="none" stroke="black" d="{d}"/>\n'
+        '<circle cx="340" cy="150" r="70" fill="none" stroke="black"/>\n'
+        '<circle cx="340" cy="150" r="45" fill="none" stroke="black"/>\n</svg>\n')
+    from pnc.preview import Canvas
+    c = Canvas(420, 300)
+    c.polyline(star + [star[0]], (30, 30, 30), 3)
+    for r in (70, 45):
+        ring = [(340 + r * math.cos(t / 30 * math.pi), 150 + r * math.sin(t / 30 * math.pi)) for t in range(61)]
+        c.polyline(ring, (30, 30, 30), 3)
+    (folder / "preview.png").write_bytes(c.png())
+    (folder / "job.json").write_text(json.dumps({
+        "name": "Demo vinyl star", "created": "2026-12-24T12:00:00", "paper": "vinyl",
+        "cut": "cut.svg", "preview": "preview.png",
+        "description": "A made-up vinyl decal: a star and a ring, about 11 x 8 cm.",
+        "steps": ["Load vinyl, backing down; panel origin at its top-left corner.",
+                  "Kiss cut, then weed the waste vinyl.",
+                  "Transfer tape on top, then apply."]}, indent=2) + "\n")
 
 
 def main():
@@ -167,6 +208,7 @@ def main():
                "2026-12-25T18:00:00", "made-up demo sheet")
     job_folder(jobs / "2026-12-20-pnc-demo-3-marks", CENTRES, "Demo stickers (old 3-mark sheet)",
                "2026-12-20T10:00:00", "made-up demo sheet, old layout")
+    vinyl_job(jobs / "2026-12-24-pnc-demo-vinyl-star")
     print("wrote pnc-demo-letter-cutlines.svg, pnc-demo-letter.svg"
           + (", pnc-demo-letter.pdf" if has_pdf else " (weasyprint not found, so no PDFs)")
           + " and test-svg/jobs/")

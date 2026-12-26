@@ -8,13 +8,17 @@ import threading
 import time
 from pathlib import Path
 
-from . import affine, config as cfgmod, hpgl, library, svgjob, toolpath
+import re
+
+from . import affine, config as cfgmod, hpgl, library, papers, svgjob, toolpath
 from .usbcutter import CutterError, SimulatedCutter, UsbCutter
 
 NEAR_STOP_MM = 2.0
 CORNER_INSET_MM = 2.0
 DRIFT_CROSS_MM = 1.0
 MODES = ("quick", "full")
+CALIBRATE_KIND = "calibrate-size"
+MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 
 
 class SessionError(ValueError):
@@ -34,13 +38,20 @@ def find_pdf(svg_path):
 
 class Session:
     def __init__(self, cfg, svg_path=None, pdf_path=None, marks_override=None, state_dir=None,
-                 usb_factory=None, log=True):
-        """svg_path: a cut SVG, a job folder, or None (start at the library)."""
+                 usb_factory=None, log=True, vinyl=False):
+        """svg_path: a cut SVG, a job folder, or None (start at the library).
+        vinyl: cut the SVG at true size, with no marks (also when job.json
+        says "paper": "vinyl")."""
         self.cfg = cfg
         self.svg_path = None
         self.pdf_path = pdf_path
         self.job_folder = None
+        self.job_id = None
         self.job_meta = {}
+        self.paper = None
+        self.vinyl = False
+        self.vinyl_opts = self._vinyl_defaults()
+        self.true_size_note = None
         self.marks_override = marks_override
         self.state_dir = Path(state_dir) if state_dir else cfgmod.state_dir()
         self.usb_factory = usb_factory or (lambda: UsbCutter(chunk=cfg.get("usb_chunk", 16),
@@ -73,7 +84,7 @@ class Session:
             self.log_path = None
         self.resume_position = self._load_position()
         if svg_path:
-            self._set_paths(svg_path, pdf_path)
+            self._set_paths(svg_path, pdf_path, vinyl)
         self.reload()
 
     # ------------------------------------------------------------ helpers
@@ -117,30 +128,58 @@ class Session:
             pass
 
     # ------------------------------------------------------------ job
-    def _set_paths(self, path, pdf_path=None):
+    def _vinyl_defaults(self):
+        off = self.cfg.get("vinyl_offset_mm") or [10, 10]
+        return {"scale": 1.0, "offset_mm": [float(off[0]), float(off[1])], "weed_box": False,
+                "weed_margin_mm": float(self.cfg.get("weed_margin_mm", 3)), "mirror": False}
+
+    def _set_paths(self, path, pdf_path=None, vinyl=False):
         """A job folder or an SVG -> svg/pdf/folder (raises LibraryError)."""
         ref = library.resolve(path)
         self.svg_path = ref.svg
         self.pdf_path = pdf_path or ref.pdf
         self.job_folder = ref.folder
         self.job_meta = ref.meta
+        self.paper = "vinyl" if vinyl else papers.paper_of(ref.meta)
+        self.vinyl = self.paper == "vinyl"
+        if self.vinyl:
+            self.pdf_path = None
 
-    def load(self, path, pdf_path=None):
+    def load(self, path, pdf_path=None, vinyl=False, job_id=None):
         """Switch to another job (from the library).  Marks and mode reset."""
         with self.lock:
             self._require_idle()
             try:
-                self._set_paths(path, pdf_path)
+                self._set_paths(path, pdf_path, vinyl)
             except library.LibraryError as e:
                 raise SessionError(str(e))
+            self.job_id = job_id
             self.marks_override = None
             self.marks_units = []
             self.mode = None
             self.last_drift = None
             self.calibration_note = None
+            self.true_size_note = None
+            self.last_cut = None
+            self.progress = (0, 0)
+            self.vinyl_opts = self._vinyl_defaults()
             self.reload()
             if self.job_error:
                 raise SessionError(self.job_error)
+
+    def load_upload(self, name, svg_text):
+        """A vinyl SVG from the page's file picker: saved under the state
+        folder (vinyl/NAME.svg), then loaded as a vinyl job."""
+        if not isinstance(svg_text, str) or not svg_text.strip():
+            raise SessionError("the file is empty")
+        if len(svg_text.encode("utf-8")) > MAX_UPLOAD_BYTES:
+            raise SessionError("the SVG is over 20 MB")
+        stem = re.sub(r"[^A-Za-z0-9._-]+", "-", Path(str(name or "design")).stem).strip("-.") or "design"
+        d = self.state_dir / "vinyl"
+        d.mkdir(parents=True, exist_ok=True)
+        p = d / (stem[:80] + ".svg")
+        p.write_text(svg_text, encoding="utf-8")
+        self.load(str(p), vinyl=True)
 
     def reload(self):
         with self.lock:
@@ -149,14 +188,20 @@ class Session:
                 return
             try:
                 self.job = svgjob.load_svg(
-                    self.svg_path, marks_override=self.marks_override,
+                    self.svg_path, marks_override=None if self.vinyl else self.marks_override,
                     seam_y_in=self.cfg.get("seam_y_in", 5.5),
                     seam_clearance_in=self.cfg.get("seam_clearance_in", 0.3),
-                    labels=(self.job_meta or {}).get("labels"))
+                    labels=papers.labels_arg(self.paper) if self.paper else (self.job_meta or {}).get("labels"),
+                    require_marks=not self.vinyl)
                 self.job_error = None
             except (svgjob.JobError, OSError) as e:
                 self.job = None
                 self.job_error = str(e)
+            if self.vinyl:
+                self.marks_units = []
+                self.mode = "vinyl" if self.job else None
+                self._log("job", svg=str(self.svg_path), vinyl=True, error=self.job_error)
+                return
             n = len(self.job.marks) if self.job else 3
             if len(self.marks_units) != n:
                 self.marks_units = [None] * n
@@ -178,7 +223,7 @@ class Session:
                 fake = cfgmod.parse_fake(self.cfg.get("sim_fake", ""))
                 pr, pd = cfgmod.page_vectors(self.cfg)
                 true = affine.from_params(fake["rot"], fake["dx"], fake["dy"], fake["sx"], fake["sy"],
-                                          self.upm, pr, pd, fake["mx"], fake["mskew"])
+                                          self.upm, pr, pd, fake["mx"], fake["mskew"], fake["my"])
                 c = SimulatedCutter(true_affine=true)
             elif backend in ("usb", "vevor"):
                 c = self.usb_factory()
@@ -285,6 +330,8 @@ class Session:
                 raise SessionError(f"mode must be one of {', '.join(MODES)}")
             if not self.job:
                 raise SessionError(self.job_error or "no job loaded")
+            if self.vinyl:
+                raise SessionError("vinyl jobs have no registration: they cut at true size from the origin")
             if mode == "quick" and not self.quick_available():
                 raise SessionError("quick mode needs a 4-mark sheet; this one has 3 marks, so use full")
             self.mode = mode
@@ -355,6 +402,124 @@ class Session:
                                  f"{cal['ratio']:.4f}, skew {math.degrees(math.atan(cal['skew'])):.3f} deg.")
         self._log("calibration-saved", **cal)
         self._say(self.calibration_note)
+        if self.job_meta.get("kind") == CALIBRATE_KIND:
+            self._save_true_size(t, met)
+
+    def _save_true_size(self, t, met):
+        """Calibrate-size sheet, full registration: the machine's absolute
+        scale per axis and skew (the printer is taken as accurate)."""
+        pr, pd = cfgmod.page_vectors(self.cfg)
+        try:
+            ts = affine.true_size_from_fit(t, pr, pd, self.upm)
+        except affine.RegistrationError as e:
+            self.true_size_note = str(e)
+            self._log("true-size-refused", reason=str(e))
+            return
+        ts.update(saved=time.strftime("%Y-%m-%dT%H:%M:%S"), source="calibration sheet",
+                  max_residual_mm=round(max(met["residuals_mm"]), 3))
+        self.cfg["true_size_calibration"] = ts
+        cfgmod.save(self.cfg)
+        self.true_size_note = (f"Saved the true-size calibration: X {ts['x_upm']:.3f} units/mm "
+                               f"(scale {ts['x_scale']:.4f}), Y {ts['y_upm']:.3f} units/mm "
+                               f"(scale {ts['y_scale']:.4f}), skew {ts['skew_deg']:.3f} deg.")
+        self._log("true-size-saved", **ts)
+        self._say(self.true_size_note)
+
+    def refine_true_size(self, width_mm, height_mm, diag_tlbr_mm=None, diag_trbl_mm=None):
+        """Ruler check of the 100 mm test square (drawn with the saved
+        calibration): correct the calibration from the measures."""
+        with self.lock:
+            pr, pd = cfgmod.page_vectors(self.cfg)
+            old = self.cfg.get("true_size_calibration")
+            try:
+                ts = affine.refine_true_size(old, width_mm, height_mm, diag_tlbr_mm or None,
+                                             diag_trbl_mm or None, pr, pd, self.upm)
+            except affine.RegistrationError as e:
+                raise SessionError(str(e))
+            ts.update(saved=time.strftime("%Y-%m-%dT%H:%M:%S"), source="ruler check",
+                      measured_mm=[width_mm, height_mm, diag_tlbr_mm, diag_trbl_mm])
+            self.cfg["true_size_calibration"] = ts
+            cfgmod.save(self.cfg)
+            self.true_size_note = (f"Refined from your measures: X scale {ts['x_scale']:.4f}, "
+                                   f"Y scale {ts['y_scale']:.4f}, skew {ts['skew_deg']:.3f} deg. "
+                                   "Cut the square again to check.")
+            self._log("true-size-refined", old=old, **ts)
+            self._say(self.true_size_note)
+
+    # ------------------------------------------------------------ vinyl
+    def set_vinyl(self, scale=None, width_mm=None, offset_mm=None, weed_box=None, weed_margin_mm=None,
+                  mirror=None):
+        """Vinyl placement: scale (or a target width), offset from the
+        origin (mm right and down), weed box and its margin, mirror."""
+        with self.lock:
+            self._require_idle()
+            if not self.vinyl or not self.job:
+                raise SessionError("not a vinyl job")
+            o = dict(self.vinyl_opts)
+            if width_mm is not None:
+                w = self.design_size()[0]
+                if float(width_mm) <= 0 or w <= 0:
+                    raise SessionError("the width must be over 0")
+                o["scale"] = float(width_mm) / w
+            elif scale is not None:
+                o["scale"] = float(scale)
+            if not 0.01 <= o["scale"] <= 100:
+                raise SessionError("scale must be 0.01-100")
+            if offset_mm is not None:
+                o["offset_mm"] = [float(offset_mm[0]), float(offset_mm[1])]
+            if weed_box is not None:
+                o["weed_box"] = bool(weed_box)
+            if weed_margin_mm is not None:
+                if not 0 <= float(weed_margin_mm) <= 50:
+                    raise SessionError("weed margin must be 0-50 mm")
+                o["weed_margin_mm"] = float(weed_margin_mm)
+            if mirror is not None:
+                o["mirror"] = bool(mirror)
+            self.vinyl_opts = o
+            self._log("vinyl", **o)
+
+    def design_bbox(self):
+        pts = [p for c in self.job.paths for p in c.points]
+        xs = [p[0] for p in pts]
+        ys = [p[1] for p in pts]
+        return min(xs), min(ys), max(xs), max(ys)
+
+    def design_size(self):
+        x0, y0, x1, y1 = self.design_bbox()
+        return x1 - x0, y1 - y0
+
+    def cut_paths(self):
+        """What gets cut, in the frame the transform maps: page mm for printed
+        jobs; for vinyl, real mm from the origin (placed, scaled, weed box)."""
+        if not self.vinyl:
+            return self.job.paths
+        o = self.vinyl_opts
+        x0, y0, x1, y1 = self.design_bbox()
+        s = o["scale"]
+        ox, oy = o["offset_mm"]
+
+        def place(p):
+            x = (x1 - p[0]) if o["mirror"] else (p[0] - x0)
+            return (ox + s * x, oy + s * (p[1] - y0))
+
+        out = [svgjob.CutPath([place(p) for p in c.points], c.closed, c.index, c.source)
+               for c in self.job.paths]
+        if o["weed_box"]:
+            m = o["weed_margin_mm"]
+            w, h = (x1 - x0) * s, (y1 - y0) * s
+            box = [(ox - m, oy - m), (ox + w + m, oy - m), (ox + w + m, oy + h + m), (ox - m, oy + h + m),
+                   (ox - m, oy - m)]
+            out.append(svgjob.CutPath(box, True, len(out), "weed box"))
+        return out
+
+    def vinyl_state(self):
+        if not self.vinyl or not self.job:
+            return None
+        w, h = self.design_size()
+        o = self.vinyl_opts
+        s = o["scale"]
+        return dict(o, design_w_mm=w, design_h_mm=h, svg_w_mm=self.job.width_mm, svg_h_mm=self.job.height_mm,
+                    w_mm=w * s, h_mm=h * s, calibrated=bool(self.cfg.get("true_size_calibration")))
 
     def clear_mark(self, n):
         with self.lock:
@@ -422,9 +587,13 @@ class Session:
         self.goto(*t)
 
     def transform(self):
-        """Page mm -> cutter units, from the marks the mode needs."""
+        """Page mm -> cutter units, from the marks the mode needs.  Vinyl: real
+        mm from the origin -> units, through the true-size calibration."""
         if not self.job or not self.mode:
             return None
+        if self.vinyl:
+            pr, pd = cfgmod.page_vectors(self.cfg)
+            return affine.true_size_affine(self.cfg.get("true_size_calibration"), pr, pd, self.upm)
         req = self.required_marks()
         if any(self.marks_units[n - 1] is None for n in req):
             return None
@@ -446,6 +615,18 @@ class Session:
         return affine.residuals_mm(t, self.job.marks, self.marks_units)
 
     def metrics(self):
+        if self.vinyl:
+            if not self.job:
+                return None
+            ts = self.cfg.get("true_size_calibration")
+            out = {"mode": "vinyl", "refusals": [], "warnings": [], "residuals_mm": None,
+                   "scale_x": ts["x_scale"] if ts else 1.0, "scale_y": ts["y_scale"] if ts else 1.0,
+                   "skew_deg": ts["skew_deg"] if ts else 0.0, "rotation_deg": None,
+                   "mirrored": None, "expected_det_sign": None}
+            if not ts:
+                out["warnings"].append(f"no true-size calibration yet: the cut uses {self.upm:g} units/mm "
+                                       "on both axes. Run the Calibrate size project once")
+            return out
         t = self.transform()
         if t is None:
             req = self.required_marks()
@@ -485,6 +666,10 @@ class Session:
         self.goto(*t.apply(x_mm, y_mm))
 
     def check_corner(self):
+        if self.vinyl:
+            pts = [p for c in self.cut_paths() for p in c.points]
+            self.goto_page(max(p[0] for p in pts), max(p[1] for p in pts))
+            return
         j = self.job
         self.goto_page(j.width_mm - CORNER_INSET_MM, j.height_mm - CORNER_INSET_MM)
 
@@ -517,7 +702,7 @@ class Session:
         start = t.inverse().apply(*self.position)
         bo = 0.0 if pen_test else float(self.cfg["blade_offset_mm"])
         oc = 0.0 if pen_test else float(self.cfg["overcut_mm"])
-        ordered, polys = toolpath.build(self.job.paths, start, bo, oc)
+        ordered, polys = toolpath.build(self.cut_paths(), start, bo, oc)
         units = [[hpgl.to_units(t, p) for p in poly] for poly in polys]
         try:
             hpgl.check_bounds(units, self.bounds_units(), [f"path {p.index + 1}" for p in ordered])
@@ -549,7 +734,7 @@ class Session:
     def drift_marks(self):
         """(mark 1, far mark): mark 4 on 4-mark sheets, else the set mark
         farthest from mark 1 on the page."""
-        if not self.job or self.marks_units[0] is None:
+        if not self.job or not self.marks_units or self.marks_units[0] is None:
             return None
         if self.n_marks == 4 and self.marks_units[3] is not None:
             return 1, 4
@@ -667,6 +852,10 @@ class Session:
                 "name": self.job_meta.get("name") or (Path(self.job_folder).name if self.job_folder
                                                       else Path(self.svg_path).name),
                 "stickers": self.job_meta.get("stickers"),
+                "id": self.job_id,
+                "kind": self.job_meta.get("kind"),
+                "paper": papers.info(self.paper),
+                "vinyl": self.vinyl,
                 "width_mm": j.width_mm,
                 "height_mm": j.height_mm,
                 "marks": j.marks,
@@ -695,6 +884,10 @@ class Session:
             "metrics": self.metrics(),
             "calibration": self.cfg.get("machine_calibration"),
             "calibration_note": self.calibration_note,
+            "true_size": self.cfg.get("true_size_calibration"),
+            "true_size_note": self.true_size_note,
+            "vinyl": self.vinyl_state(),
+            "geometry_key": f"{self.svg_path}|{sorted(self.vinyl_opts.items()) if self.vinyl else ''}",
             "drift_marks": self.drift_marks() if t else None,
             "last_drift": self.last_drift,
             "orientation_confirmed": self.orientation_confirmed,
@@ -712,9 +905,16 @@ class Session:
     def job_geometry(self):
         if not self.job:
             return None
-        return {"width_mm": self.job.width_mm, "height_mm": self.job.height_mm,
-                "paths": [{"points": [[round(x, 3), round(y, 3)] for x, y in p.points], "closed": p.closed}
-                          for p in self.job.paths],
+        paths = self.cut_paths()
+        w, h = self.job.width_mm, self.job.height_mm
+        if self.vinyl:
+            # the area from the origin to the far corner of the placed design
+            pts = [p for c in paths for p in c.points]
+            w, h = max(max(p[0] for p in pts), 1.0) + 5, max(max(p[1] for p in pts), 1.0) + 5
+        return {"width_mm": w, "height_mm": h, "vinyl": self.vinyl,
+                "paths": [{"points": [[round(x, 3), round(y, 3)] for x, y in p.points], "closed": p.closed,
+                           "weed": p.source == "weed box" and self.vinyl}
+                          for p in paths],
                 "marks": self.job.marks}
 
     def close(self):

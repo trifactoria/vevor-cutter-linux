@@ -202,7 +202,7 @@ def save_pdf(path, pages, dpi=DPI):
 
 
 def write_job(slug, name, page, sheet, *, kind, labels, stickers, notes, instructions,
-              date=None, out_dir=None, dpi=DPI, seam=False):
+              date=None, out_dir=None, dpi=DPI, seam=False, paper=None, description="", steps=()):
     """Write job.json, print.pdf, cut.svg, preview.png and instructions.pdf
     into <jobs>/<date>-<slug>/.  Returns the folder.
 
@@ -233,6 +233,10 @@ def write_job(slug, name, page, sheet, *, kind, labels, stickers, notes, instruc
         "stickers": len(stickers),
         "pieces": stickers,
         "notes": notes,
+        # vevor-pnc v3: what to load and how deep to cut, and the project card
+        "paper": paper or ("labels-2x-half-letter" if labels == "2x-half-letter" else "plain"),
+        "description": description or notes,
+        "steps": list(steps),
     }
     (folder / "job.json").write_text(json.dumps(job, indent=2) + "\n")
     return folder

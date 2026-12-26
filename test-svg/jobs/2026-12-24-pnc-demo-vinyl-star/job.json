@@ -1,0 +1,13 @@
+{
+  "name": "Demo vinyl star",
+  "created": "2026-12-24T12:00:00",
+  "paper": "vinyl",
+  "cut": "cut.svg",
+  "preview": "preview.png",
+  "description": "A made-up vinyl decal: a star and a ring, about 11 x 8 cm.",
+  "steps": [
+    "Load vinyl, backing down; panel origin at its top-left corner.",
+    "Kiss cut, then weed the waste vinyl.",
+    "Transfer tape on top, then apply."
+  ]
+}

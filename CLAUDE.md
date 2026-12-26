@@ -25,8 +25,15 @@ optical eye, no contour-cut support) from Linux.
   `$VEVOR_JOBS_DIR`, `lp` print command, `xdg-open`; runners injectable).
   Registration: 4 corner marks (1 TL, 2 TR, 3 BL, 4 BR; old 3-mark sheets
   work), quick (marks 1+4, similarity + saved `machine_calibration`) or full
-  (least squares, residuals, saves the calibration). Demo jobs in
-  `test-svg/jobs/`. Launcher `scripts/vevor-pnc` (runs `uv run --with pyusb`),
+  (least squares, residuals, saves the calibration). v3: `papers` (job.json
+  `paper`, old `labels` mapped; seam check on label sheets only), project
+  cards (`description`, `steps`, `instructions.pdf`), a step-by-step cutting
+  flow in the page, vinyl jobs (`Session(vinyl=True)` / `paper: vinyl` /
+  `serve FILE.svg --vinyl`: no marks, true size, offset, weed box) and the
+  true-size calibration (`affine.true_size_*`, saved as
+  `true_size_calibration` by a full registration of the built-in Calibrate
+  size sheet; `calsheet` writes `pnc/builtin/`, ids `builtin-*`). Demo jobs
+  in `test-svg/jobs/`. Launcher `scripts/vevor-pnc` (runs `uv run --with pyusb`),
   installed by `scripts/install-pnc.sh` as a symlink in `~/.local/bin`.
   Config `~/.config/vevor-pnc/config.json`, logs
   `~/.local/state/vevor-pnc/` (`VEVOR_PNC_CONFIG_DIR`/`VEVOR_PNC_STATE_DIR`

@@ -93,14 +93,16 @@ def solve(page_pts, cutter_pts):
 
 
 def from_params(rot_deg=0.0, dx_mm=0.0, dy_mm=0.0, sx=1.0, sy=1.0, units_per_mm=40.0,
-                page_right=(1, 0), page_down=(0, 1), mx=1.0, mskew=0.0):
+                page_right=(1, 0), page_down=(0, 1), mx=1.0, mskew=0.0, my=1.0):
     """A 'true' page->cutter transform for simulation.
 
     Page x maps to machine vector page_right and page y to page_down (the
     nominal orientation), each scaled by sx/sy, then rotated by rot_deg in
     machine space and offset by (dx, dy) mm (machine axes).  mx/mskew add a
     machine distortion on top: machine X scaled by mx and sheared by mskew
-    against Y (what the saved machine calibration corrects).
+    against Y (what the saved machine calibration corrects), and my scales
+    machine Y (with mx, the machine's absolute size error: what the true-size
+    calibration corrects).
     """
     k = units_per_mm
     base = Affine(page_right[0] * sx * k, page_down[0] * sy * k,
@@ -108,8 +110,8 @@ def from_params(rot_deg=0.0, dx_mm=0.0, dy_mm=0.0, sx=1.0, sy=1.0, units_per_mm=
     r = math.radians(rot_deg)
     rot = Affine(math.cos(r), -math.sin(r), math.sin(r), math.cos(r), dx_mm * k, dy_mm * k)
     out = rot.compose(base)
-    if mx != 1.0 or mskew != 0.0:
-        out = Affine(mx, mskew, 0, 1, 0, 0).compose(out)
+    if mx != 1.0 or mskew != 0.0 or my != 1.0:
+        out = Affine(mx, mskew, 0, my, 0, 0).compose(out)
     return out
 
 
@@ -320,3 +322,98 @@ def quick_fit(p1, p2, c1, c2, page_right, page_down, cal=None):
     Ci = C.inverse()
     sim = similarity(p1, p2, Ci.apply(*c1), Ci.apply(*c2), mirror)
     return C.compose(sim)
+
+
+# ---------------------------------------------------------------- v3: true size
+# The same decomposition as the machine calibration, but absolute: with a
+# sheet printed at actual size, page mm are real mm, so the triangular part M
+# of a full fit (A = M R B) is the machine's own scale per axis, in units per
+# mm, plus its skew.  M = [[x_upm, xy], [0, y_upm]] in machine axes: machine
+# X units = x_upm * X mm + xy * Y mm, machine Y units = y_upm * Y mm.  The
+# machine Y axis (the carriage) is the reference direction.
+
+TRUE_SIZE_LIMITS = {"scale": 0.05, "skew": math.tan(math.radians(3.0))}
+
+
+def machine_part(aff, page_right, page_down):
+    """(m11, m12, m22) of A = M R B, with M upper triangular in machine axes."""
+    B = nominal(page_right, page_down)
+    N = aff.compose(B.inverse())
+    n11, n12, n21, n22 = N.a, N.b, N.c, N.d
+    if n11 * n22 - n12 * n21 <= 0:
+        raise RegistrationError("the fit is mirrored against the arrow directions")
+    m22 = math.hypot(n21, n22)
+    r2 = (n21 / m22, n22 / m22)
+    r1 = (r2[1], -r2[0])
+    return n11 * r1[0] + n12 * r1[1], n11 * r2[0] + n12 * r2[1], m22
+
+
+def true_size_dict(m11, m12, m22, units_per_mm=40.0):
+    """The saved form, with the values people read alongside."""
+    return {"x_upm": m11, "xy": m12, "y_upm": m22,
+            "x_scale": m11 / units_per_mm, "y_scale": m22 / units_per_mm,
+            "skew_deg": math.degrees(math.atan2(m12, m22))}
+
+
+def check_true_size(ts, units_per_mm=40.0):
+    for name in ("x_upm", "y_upm"):
+        if abs(ts[name] / units_per_mm - 1) > TRUE_SIZE_LIMITS["scale"]:
+            raise RegistrationError(f"true-size {name} {ts[name]:.3f} units/mm is more than 5 % from "
+                                    f"{units_per_mm}: not saved (wrong marks, or the sheet was not "
+                                    "printed at actual size?)")
+    if abs(ts["xy"] / ts["y_upm"]) > TRUE_SIZE_LIMITS["skew"]:
+        raise RegistrationError(f"true-size skew {ts['skew_deg']:.2f} deg is over 3 deg: not saved")
+    return ts
+
+
+def true_size_from_fit(aff, page_right, page_down, units_per_mm=40.0):
+    """Full fit on a sheet printed at actual size -> the true-size calibration."""
+    m11, m12, m22 = machine_part(aff, page_right, page_down)
+    return check_true_size(true_size_dict(m11, m12, m22, units_per_mm), units_per_mm)
+
+
+def true_size_affine(ts, page_right, page_down, units_per_mm=40.0):
+    """Real mm (design x right, y down, as on the page) -> cutter units, at the
+    origin.  No calibration: the nominal units_per_mm on both axes."""
+    if ts:
+        M = Affine(float(ts["x_upm"]), float(ts["xy"]), 0.0, float(ts["y_upm"]), 0, 0)
+    else:
+        M = Affine(units_per_mm, 0, 0, units_per_mm, 0, 0)
+    return M.compose(nominal(page_right, page_down))
+
+
+def refine_true_size(ts, width_mm, height_mm, diag_tlbr_mm=None, diag_trbl_mm=None,
+                     page_right=(0, 1), page_down=(1, 0), units_per_mm=40.0, nominal_mm=100.0):
+    """Ruler check: a nominal_mm square drawn with `ts` measured width (left to
+    right on the design), height, and optionally both diagonals (top-left to
+    bottom-right, top-right to bottom-left).  Returns the corrected calibration.
+
+    The drawn square is G = E B times the design, with E = M_true^-1 M_used
+    upper triangular.  The measures give G^T G; E^T E = B G^T G B^T, and E
+    comes from that by a Cholesky step.  M_true = M_used E^-1."""
+    n = float(nominal_mm)
+    w, h = float(width_mm) / n, float(height_mm) / n
+    if not (0.9 < w < 1.1 and 0.9 < h < 1.1):
+        raise RegistrationError(f"measured {width_mm} x {height_mm} mm is too far from {n:g} mm: "
+                                "measure again (in mm)")
+    g = 0.0
+    if diag_tlbr_mm and diag_trbl_mm:
+        g = (float(diag_tlbr_mm) ** 2 - float(diag_trbl_mm) ** 2) / (4 * n * n)
+    # G^T G in design axes
+    q11, q12, q22 = w * w, g, h * h
+    B = nominal(page_right, page_down)
+    # P = B Q B^T (B orthonormal)
+    b = ((B.a, B.b), (B.c, B.d))
+    Q = ((q11, q12), (q12, q22))
+    P = [[sum(b[i][k] * Q[k][l] * b[j][l] for k in range(2) for l in range(2)) for j in range(2)]
+         for i in range(2)]
+    e11 = math.sqrt(P[0][0])
+    e12 = P[0][1] / e11
+    e22sq = P[1][1] - e12 * e12
+    if e22sq <= 0:
+        raise RegistrationError("the measured diagonals don't fit the sides: measure again")
+    e22 = math.sqrt(e22sq)
+    used = Affine(float(ts["x_upm"]), float(ts["xy"]), 0.0, float(ts["y_upm"]), 0, 0) if ts else \
+        Affine(units_per_mm, 0, 0, units_per_mm, 0, 0)
+    M = used.compose(Affine(e11, e12, 0, e22, 0, 0).inverse())
+    return check_true_size(true_size_dict(M.a, M.b, M.d, units_per_mm), units_per_mm)

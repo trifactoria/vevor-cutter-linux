@@ -365,27 +365,46 @@ Try it with no cutter, on the made-up demo jobs (print goes to a dry run):
 VEVOR_JOBS_DIR=test-svg/jobs vevor-pnc serve --sim --print-dry-run
 ```
 
-### Jobs
+### Projects
 
-`vevor-pnc serve` with no argument opens the **job library**: the folders in
-`~/Stickers/jobs/` (or `$VEVOR_JOBS_DIR`), newest first, each with its preview,
-name, date and sticker count. A job folder is `<YYYY-MM-DD>-<slug>/` with
-`job.json`, `print.pdf` (art and crosshairs, no cut lines), `cut.svg` (red cut
-paths, blue crosshairs, centres comment) and `preview.png`. Each job has:
+`vevor-pnc serve` with no argument opens the **projects page**: one card per
+folder in `~/Stickers/jobs/` (or `$VEVOR_JOBS_DIR`), newest first, with its
+thumbnail, name, paper type and a short description. Under **Tools** are the
+built-in projects: **Cut an SVG on vinyl**, **Calibrate size** and the **100 mm
+test square**.
 
-- **Cut this**: load it for registration and cutting.
+Click a card to open its **project page**: the description, the steps (and the
+job's `instructions.pdf`, if it has one), which paper to load and how deep to
+cut, and three buttons:
+
 - **Print**: `lp -d EPSON_ET_4850_Series -o PageSize=Letter -o print-scaling=none
   -o cupsPrintQuality=High -o ColorModel=RGB -o MediaType=Stationery print.pdf`.
   Quality (High or Normal), paper (Stationery or the photo papers the printer
   lists) and copies (1–10) are on the page. It shows the `lp` job id or the
   error. The printer name is `printer` in the config.
 - **Open folder**: `xdg-open` on the job folder.
+- **Cut →**: start the guided cutting steps.
+
+A job folder is `<YYYY-MM-DD>-<slug>/` with `job.json`, `print.pdf` (art and
+crosshairs, no cut lines), `cut.svg` (red cut paths, blue crosshairs, centres
+comment), `preview.png` and optionally `instructions.pdf`. `job.json` can say:
+
+- `paper`: `labels-2x-half-letter` (a letter sheet of two half-letter labels,
+  seam at 5.5 in), `cardstock-65lb`, `cardstock-80lb`, `plain` or `vinyl`.
+  Labels and vinyl are kiss cut (through the top layer only), cardstock and
+  plain paper are cut through. The cutter takes its force from the panel, so
+  the depth is an instruction on the page. The label-seam check runs on label
+  sheets only. Old jobs with only `labels` still work: `2x-half-letter` means
+  the label sheet, `none` plain paper.
+- `description`: one or two sentences for the card.
+- `steps`: a list of short instructions for the project page.
 
 `vevor-pnc serve JOB` still works, for a job folder or for a cut SVG (old
 sheets: `JOB-cutlines.svg` with `JOB.pdf` next to it). `vevor-pnc jobs` lists
 the library.
 
-![job library](docs/img/pnc-library.png)
+![projects](docs/img/pnc-v3/01-library.png)
+![project page](docs/img/pnc-v3/02-project.png)
 
 ### Marks and registration
 
@@ -407,22 +426,73 @@ Once the job is loaded, pick a mode:
   the pick error each), so check every mark. A good full run saves the
   machine calibration (`machine_calibration` in the config) for quick mode.
 
-With the cutter:
+### The guided cutting steps
 
-1. Print the job, actual size. Load the sheet like a typewriter, and set the
-   origin on the panel near the top-left corner of the page.
-2. Run `vevor-pnc serve` and click the job (or `vevor-pnc serve JOB`).
-3. Click **Connect cutter**. Do the **arrow check** (→ and ↓ should move the
-   head that way on the page). Choose **Quick** or **Full**, then jog onto
+**Cut →** on a project page opens the steps, one at a time, with **Back** and
+**Next** and the sheet preview beside them:
+
+1. **Load**: what paper to load and how, origin at the top-left corner with
+   the panel, then hands off the panel.
+2. **Connect**: **Connect cutter** (or **Simulated**).
+3. **Arrows**: press → and ↓ once each; confirm, or flip/swap them.
+4. **Register**: **Quick** or **Full** (explained on the page), then jog onto
    each crosshair the page asks for (steps of 10, 1 and 0.1 mm; **Go near**
    gets you within 2 mm) and click **Set mark N**.
-4. Check the numbers, then **Check corner**. Optionally run the **drift
-   test**. On plain paper with a pen, run **Pen test**. Then **Cut**.
+5. **Drift test** (optional, see below).
+6. **Pen test** (optional): draws the cut lines with a pen, no blade offset.
+7. **Cut**, with the depth reminder and the transform numbers.
+
+**Next** waits until the step is done (connected, arrows confirmed, marks
+set). **More (expert controls)** under the steps keeps the jog pad, **Go to
+origin**, **Poke**, **Check corner**, **Reload job**, **Open folder**,
+**Print**, the transform table and the session log path.
 
 Don't press panel buttons during a session: the tool can't read the head
 position back, so a panel move puts it wrong.
 
-![registration, quick mode](docs/img/pnc-registration-quick.png)
+![step 1, load](docs/img/pnc-v3/03-flow-1-load.png)
+![step 4, registration](docs/img/pnc-v3/06-flow-4-register.png)
+
+### Vinyl: any SVG at true size
+
+The **Cut an SVG on vinyl** card (or `vevor-pnc serve FILE.svg --vinyl`) cuts
+any SVG with no printing and no marks:
+
+- Choose the SVG. Units are read the way Inkscape and browsers write them: px
+  at 96 per inch, mm, in, and viewBox scaling. A file with no width/height is
+  read at 96 px per inch. `vevor-pnc check-svg FILE.svg --vinyl` prints the
+  true size.
+- The page shows the cut size in mm and in. **Set width** scales it to a
+  target width; **100 %** goes back.
+- **Offset right/down** places it from the origin (the spot set on the panel).
+- **Weed box** adds a rectangle around the design (margin in mm), cut last.
+  **Mirror** is for heat-transfer vinyl.
+- **Next: cut →** opens the steps without registration: Load, Connect,
+  Arrows, Pen test, Cut. The cut goes through the **true-size calibration**
+  and uses the blade offset and overcut from the config.
+
+![vinyl job](docs/img/pnc-v3/10-vinyl.png)
+
+### Calibrate size (once)
+
+Inkcut cuts came out taller and thinner (or shorter and fatter) and not
+square: the machine's two axes have slightly different scales (about 40.2
+units per mm) and some skew. The **Calibrate size** project measures them
+without a ruler:
+
+1. Open **Calibrate size**, **Print** it at actual size. The sheet has 4
+   crosshairs 185 × 240 mm apart and a 100 mm reference square; the square
+   should measure 100 mm. The tool assumes the printer is accurate at actual
+   size.
+2. **Cut →**, load it, connect, arrows, choose **Full** and set all 4 marks.
+3. When the 4th mark is set, the tool saves the machine's X scale, Y scale
+   and skew as `true_size_calibration` in the config (apart from the
+   per-sheet registration). The project page shows the values.
+4. Optional ruler check: cut or draw the **100 mm test square**, measure the
+   width, height and both diagonals, type them on the Calibrate size page and
+   press **Refine the calibration**.
+
+![calibrate size](docs/img/pnc-v3/14-calibrate-size-saved.png)
 
 ### Drift test
 
@@ -451,10 +521,13 @@ vevor-pnc check-svg $J
 ![simulate preview](docs/img/pnc-sim-demo.png)
 
 Settings are in `~/.config/vevor-pnc/config.json` (blade offset 0.24 mm,
-overcut 0.02 mm, arrow directions, machine calibration, residual limit,
-drift passes, printer). Session logs go to
-`~/.local/state/vevor-pnc/sessions/`. `scripts/pnc-screenshots.py` (with
-playwright) redraws the page pictures on the demo jobs.
+overcut 0.02 mm, arrow directions, machine calibration, true-size
+calibration, vinyl offset and weed margin, residual limit, drift passes,
+printer). Session logs go to `~/.local/state/vevor-pnc/sessions/`; SVGs opened
+from the vinyl page are kept in `~/.local/state/vevor-pnc/vinyl/`.
+`scripts/pnc-screenshots.py` (with playwright) redraws the page pictures
+(`docs/img/pnc-v3/`) on the demo jobs. The simulator's `--fake` takes
+`mx`, `my` and `mskew` for a machine with its own scale per axis and skew.
 
 ## Make sticker sheets
 
@@ -591,7 +664,8 @@ docs/
   calibration procedure and audit, print-and-cut design, hardware tests
 
 pnc/
-  vevor-pnc: print-and-cut (SVG parsing, affine, toolpath, HPGL, pyusb transport, web page)
+  vevor-pnc: print-and-cut and vinyl (SVG parsing, affine, true size, toolpath, HPGL,
+  pyusb transport, web page); builtin/ holds the Calibrate size and test-square projects
 
 stickers/
   vevor-stickers: photos to print-and-cut job folders (cutout, outlines, nesting, checks)

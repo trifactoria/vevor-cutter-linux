@@ -12,12 +12,14 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import library, preview
+from . import library, papers, preview
 from .session import SessionError
 from .usbcutter import CutterError
 
 STATIC = Path(__file__).parent / "static"
 PREVIEW_RE = re.compile(r"^/api/library/([^/]+)/preview\.png$")
+ENTRY_RE = re.compile(r"^/api/library/([^/]+)$")
+INSTR_RE = re.compile(r"^/api/library/([^/]+)/instructions\.(pdf|png)$")
 
 
 class Printer:
@@ -121,8 +123,34 @@ def make_handler(sess, printer):
                 return self._send(200, sess.job_geometry())
             if path == "/api/library":
                 return self._send(200, {"dir": str(library.jobs_dir()), "jobs": library.list_jobs(),
+                                        "builtin": library.list_builtin(), "papers": papers.PAPERS,
                                         "printer": printer.name, "media": printer.media(),
                                         "qualities": list(library.QUALITIES), "dry_run": printer.dry_run})
+            m = ENTRY_RE.match(path)
+            if m:
+                try:
+                    return self._send(200, library.job_entry(m.group(1)))
+                except library.LibraryError as e:
+                    return self._send(404, {"error": str(e)})
+            m = INSTR_RE.match(path)
+            if m:
+                try:
+                    pdf = library.instructions_pdf(library.job_folder(m.group(1)))
+                except library.LibraryError as e:
+                    return self._send(404, {"error": str(e)})
+                if not pdf:
+                    return self._send(404, {"error": "no instructions.pdf"})
+                if m.group(2) == "pdf":
+                    return self._send(200, Path(pdf).read_bytes(), "application/pdf")
+                key = "instr:" + pdf
+                if key not in page_cache:
+                    try:
+                        page_cache[key] = preview.pdf_page(pdf, 80, "png")
+                    except (RuntimeError, OSError) as e:
+                        return self._send(500, {"error": str(e)})
+                if page_cache[key] is None:
+                    return self._send(404, {"error": "pdftoppm not installed"})
+                return self._send(200, page_cache[key], "image/png")
             m = PREVIEW_RE.match(path)
             if m:
                 try:
@@ -166,8 +194,9 @@ def make_handler(sess, printer):
                 st = sess.state()
                 st["error"] = str(e)
                 return self._send(400, st)
-            if path in ("/api/reload", "/api/load-job"):
-                page_cache.clear()
+            if path in ("/api/reload", "/api/load-job", "/api/vinyl-open"):
+                for k in [k for k in page_cache if not k.startswith("instr:")]:
+                    del page_cache[k]
             st = sess.state()
             if isinstance(extra, dict):
                 st.update(extra)
@@ -197,7 +226,15 @@ def make_handler(sess, printer):
         "/api/drift-result": lambda b: sess.drift_result(b["result"], b.get("note", "")),
         "/api/stop": lambda b: sess.stop(),
         "/api/reload": lambda b: sess.reload(),
-        "/api/load-job": lambda b: sess.load(str(library.job_folder(b["id"]))),
+        "/api/load-job": lambda b: sess.load(str(library.job_folder(b["id"])), job_id=b["id"]),
+        "/api/vinyl-open": lambda b: sess.load_upload(b.get("name"), b.get("svg")),
+        "/api/vinyl": lambda b: sess.set_vinyl(
+            scale=b.get("scale"), width_mm=b.get("width_mm"), offset_mm=b.get("offset_mm"),
+            weed_box=b.get("weed_box"), weed_margin_mm=b.get("weed_margin_mm"), mirror=b.get("mirror")),
+        "/api/true-size-refine": lambda b: sess.refine_true_size(
+            float(b["width_mm"]), float(b["height_mm"]),
+            float(b["diag_tlbr_mm"]) if b.get("diag_tlbr_mm") not in (None, "") else None,
+            float(b["diag_trbl_mm"]) if b.get("diag_trbl_mm") not in (None, "") else None),
         "/api/open-folder": do_open,
         "/api/print": do_print,
         "/api/flip": lambda b: sess.flip(b["axis"]),

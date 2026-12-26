@@ -233,4 +233,11 @@ def build(images, out_dir=None, date=None, dpi=DPI, spec=None):
         stickers=[{"name": "ornament", "faces": [names[f] for f in range(12)], "edge_in": EDGE_IN}],
         notes=("Cardstock 65 lb. One closed red outline (faces + 19 glue tabs) and a slot for the "
                "ribbon. Green dashed = mountain folds (11 face edges + 19 tab bases): score them."),
-        instructions=dodeca_instructions(page, sheet, spec), date=date, out_dir=out_dir, dpi=dpi)
+        instructions=dodeca_instructions(page, sheet, spec), date=date, out_dir=out_dir, dpi=dpi,
+        paper="cardstock-65lb",
+        description="A twelve-sided paper ornament with a picture on each face and a slot for a ribbon.",
+        steps=["Print on 65 lb cardstock, actual size.",
+               "Cut through (the green fold lines are not cut).",
+               "Score and fold the green dashed lines (mountain folds).",
+               "Glue the tabs one face at a time; thread the ribbon through the slot.",
+               "See instructions.pdf for pictures."])

@@ -274,7 +274,10 @@ class JobTest(unittest.TestCase):
                              ["cut.svg", "job.json", "preview.png", "print.pdf"])
             j = json.loads((folder / "job.json").read_text())
             self.assertEqual(list(j), ["name", "created", "page", "labels", "marks_in", "print", "cut",
-                                       "preview", "stickers", "notes"])
+                                       "preview", "stickers", "notes", "paper", "description", "steps"])
+            self.assertEqual(j["paper"], "labels-2x-half-letter")
+            self.assertTrue(j["description"])
+            self.assertTrue(all(isinstance(s, str) for s in j["steps"]))
             self.assertEqual(j["name"], "Demo stickers")
             self.assertEqual((j["page"], j["labels"]), ("letter", "2x-half-letter"))
             self.assertEqual(j["marks_in"], [[0.60, 0.45], [7.87, 0.45], [0.60, 9.98], [7.87, 9.98]])

@@ -1,0 +1,14 @@
+{
+  "name": "100 mm test square",
+  "kind": "test-square",
+  "paper": "vinyl",
+  "description": "A 100 x 100 mm square for the ruler check of the true-size calibration. Cut it (or draw it with a pen) and measure the sides and diagonals.",
+  "steps": [
+    "Load scrap vinyl or paper, set the panel origin at its top-left corner.",
+    "Cut the square (or draw it with a pen in the holder).",
+    "Measure the width, height and both diagonals in mm.",
+    "Type them in on the Calibrate size page: Refine."
+  ],
+  "cut": "cut.svg",
+  "preview": "preview.png"
+}
