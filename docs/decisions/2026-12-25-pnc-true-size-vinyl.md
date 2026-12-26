@@ -2,7 +2,7 @@
 id: 2026-12-25-pnc-true-size-vinyl
 status: implemented
 topic: print-and-cut vinyl true size
-prs: []
+prs: [1]
 ---
 
 # Vinyl jobs cut through a true-size calibration taken from a printed sheet
