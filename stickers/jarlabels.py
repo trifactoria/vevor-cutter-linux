@@ -1,0 +1,228 @@
+"""Pantry jar labels: rounded-corner labels from a name and an icon kind.
+
+Each label is 3.25 x 1.75 in. The cut path is the rounded outline of the
+label; the printed frame sits INSET_IN inside it, so the blade runs just
+outside the frame and never eats it. Everything is drawn at 300 dpi
+(supersampled, so edges are smooth). Four labels fit on a half-letter
+label, so a sheet holds 8.
+"""
+import math
+import random
+
+import numpy as np
+from PIL import Image, ImageDraw, ImageFont
+
+from .geometry import Sticker
+from .layout import DPI
+
+LABEL_W_IN, LABEL_H_IN = 3.25, 1.75
+RADIUS_IN = 0.12            # cut corner radius
+INSET_IN = 0.04             # cut line to printed frame
+SS = 3                      # supersampling
+
+PLUM = (59, 31, 63)
+CREAM = (246, 239, 225)
+GRAY = (122, 118, 124)
+GOLD = (196, 152, 70)
+
+# kind -> (count, min spacing, shape, size) in units of the icon radius
+KINDS = {
+    "lentil": 14, "chickpea": 8, "bean": 8, "rice": 11, "oat": 9,
+    "grain": 10, "pasta": 8, "quinoa": 34, "flour": 40, "sugar": 14,
+}
+SPACING = {"quinoa": .12, "flour": .1, "sugar": .2, "lentil": .2, "chickpea": .3,
+           "bean": .3, "rice": .28, "oat": .3, "grain": .3, "pasta": .3}
+
+DEFAULT_FONTS = ["/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+                 "/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf"]
+SMALL_FONTS = ["/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+               "/usr/share/fonts/dejavu/DejaVuSans.ttf"]
+
+
+def _truetype(path, size):
+    paths = [path] if path else []
+    for p in paths + DEFAULT_FONTS:
+        try:
+            return ImageFont.truetype(str(p), size)
+        except OSError:
+            continue
+    return ImageFont.load_default(size)
+
+
+def _small(size):
+    for p in SMALL_FONTS:
+        try:
+            return ImageFont.truetype(p, size)
+        except OSError:
+            continue
+    return ImageFont.load_default(size)
+
+
+def parse_item(text):
+    """'Black Beans:bean' -> ('Black Beans', 'bean'); a bare name gets 'grain'."""
+    name, _, kind = text.partition(":")
+    name, kind = name.strip(), (kind.strip() or "grain")
+    if not name:
+        raise ValueError(f"empty label name in {text!r}")
+    if kind not in KINDS:
+        raise ValueError(f"unknown icon kind {kind!r} (use {', '.join(sorted(KINDS))})")
+    return name, kind
+
+
+def icon(d, kind, cx, cy, r, k):
+    """Scatter of grains inside a disc; k scales design px to canvas px."""
+    rnd = random.Random(kind)
+
+    def ell(x, y, a, b, fill, ang=0.0):
+        pts = []
+        for i in range(36):
+            t = i * math.pi / 18
+            pts.append((x + a * math.cos(t) * math.cos(ang) - b * math.sin(t) * math.sin(ang),
+                        y + a * math.cos(t) * math.sin(ang) + b * math.sin(t) * math.cos(ang)))
+        d.polygon(pts, fill=fill, outline=PLUM)
+
+    sp = SPACING[kind]
+    pts, tries = [], 0
+    while len(pts) < KINDS[kind] and tries < 4000:
+        tries += 1
+        x, y = rnd.uniform(-.78, .78), rnd.uniform(-.78, .78)
+        if x * x + y * y > .62:
+            continue
+        if all((x - px) ** 2 + (y - py) ** 2 > sp * sp for px, py in pts):
+            pts.append((x, y))
+    for px, py in pts:
+        x, y, ang = (cx + px * r) * k, (cy + py * r) * k, rnd.uniform(0, math.pi)
+        R = r * k
+        if kind == "lentil":
+            ell(x, y, R * .14, R * .14, (150, 120, 70))
+        elif kind == "chickpea":
+            ell(x, y, R * .22, R * .22, (222, 190, 130))
+        elif kind == "bean":
+            ell(x, y, R * .27, R * .16, (40, 32, 40), ang)
+        elif kind == "rice":
+            ell(x, y, R * .3, R * .07, (250, 246, 236), ang)
+        elif kind == "oat":
+            ell(x, y, R * .24, R * .14, (214, 190, 150), ang)
+        elif kind == "grain":
+            ell(x, y, R * .26, R * .09, GOLD, ang)
+        elif kind == "quinoa":
+            ell(x, y, R * .07, R * .07, (232, 208, 150))
+        elif kind == "flour":
+            ell(x, y, R * .05, R * .05, (255, 252, 246))
+        elif kind == "sugar":
+            d.rectangle([x - R * .07, y - R * .07, x + R * .07, y + R * .07],
+                        fill=(255, 255, 255), outline=GRAY)
+        elif kind == "pasta":
+            ell(x, y, R * .3, R * .1, (235, 205, 120), ang)
+
+
+def cut_outline(w=None, h=None, radius=None, per_corner=12):
+    """The rounded-rectangle cut path in px (closed, no repeated end point)."""
+    w = w or int(round(LABEL_W_IN * DPI))
+    h = h or int(round(LABEL_H_IN * DPI))
+    r = radius if radius is not None else RADIUS_IN * DPI
+    pts = []
+    for cx, cy, a0 in ((w - r, r, -90), (w - r, h - r, 0), (r, h - r, 90), (r, r, 180)):
+        for i in range(per_corner + 1):
+            a = math.radians(a0 + 90 * i / per_corner)
+            pts.append((cx + r * math.cos(a), cy + r * math.sin(a)))
+    return np.rint(np.array(pts)).astype(np.int32)
+
+
+def label_sticker(name, kind="grain", font=None):
+    """One label as a Sticker: art exactly the cut outline's box, rounded cut path."""
+    W, H = int(round(LABEL_W_IN * DPI)), int(round(LABEL_H_IN * DPI))
+    k = SS
+    im = Image.new("RGBA", (W * k, H * k), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    ins = int(round(INSET_IN * DPI))
+    rad = int(round(RADIUS_IN * DPI))
+    # paper colour to the very edge (the blade trims it), frame just inside
+    d.rounded_rectangle([0, 0, W * k - 1, H * k - 1], radius=rad * k, fill=CREAM)
+    d.rounded_rectangle([ins * k, ins * k, (W - ins) * k - 1, (H - ins) * k - 1],
+                        radius=(rad - ins) * k, outline=PLUM, width=7 * k)
+    g = ins + 16
+    d.rounded_rectangle([g * k, g * k, (W - g) * k - 1, (H - g) * k - 1],
+                        radius=26 * k, outline=GOLD, width=2 * k)
+    cx, cy, r = 150, int(H * .43), 95
+    d.ellipse([(cx - r) * k, (cy - r) * k, (cx + r) * k, (cy + r) * k],
+              fill=(236, 226, 206), outline=PLUM, width=4 * k)
+    icon(d, kind, cx, cy, r, k)
+    fs = 96
+    avail = W - 290 - 30
+    f = _truetype(font, fs * k)
+    while d.textlength(name, font=f) / k > avail and fs > 40:
+        fs -= 4
+        f = _truetype(font, fs * k)
+    tw = d.textlength(name, font=f) / k
+    d.text(((270 + (avail - tw) / 2) * k, (int(H * .43) - fs * 0.62) * k), name, font=f, fill=PLUM)
+    sf = _small(25 * k)
+    y = H - 92
+    d.text((60 * k, y * k), "Filled", font=sf, fill=GRAY)
+    d.line([(150 * k, (y + 30) * k), ((W // 2 + 10) * k, (y + 30) * k)], fill=GRAY, width=2 * k)
+    d.text(((W // 2 + 30) * k, y * k), "Best by", font=sf, fill=GRAY)
+    d.line([((W // 2 + 150) * k, (y + 30) * k), ((W - 60) * k, (y + 30) * k)], fill=GRAY, width=2 * k)
+    art = im.resize((W, H), Image.LANCZOS)
+    # round the corners with the cut outline itself
+    mask = Image.new("L", (W * k, H * k), 0)
+    ImageDraw.Draw(mask).rounded_rectangle([0, 0, W * k - 1, H * k - 1], radius=rad * k, fill=255)
+    art.putalpha(mask.resize((W, H), Image.LANCZOS))
+    return Sticker(art, [cut_outline(W, H, rad)], label=name, style="jarlabel")
+
+
+def build(items, font=None):
+    """items: ['Name:kind', ...] -> list of Stickers."""
+    return [label_sticker(*parse_item(t), font=font) for t in items]
+
+
+# Top-left px of each slot on a letter page: 2 columns x 2 rows on each half
+# label (4 per half, 8 per sheet), clear of the seam band and the crosshairs.
+COLS_IN = (0.85, 4.40)
+ROWS_IN = (1.0, 2.9, 5.95, 7.85)
+
+
+def grid_pages(stickers):
+    """Fill the slots top half first, then the bottom half, then the next sheet."""
+    from .nest import Placed
+    slots = [(round(x * DPI), round(y * DPI)) for y in ROWS_IN for x in COLS_IN]
+    pages = []
+    for i, st in enumerate(stickers):
+        if i % len(slots) == 0:
+            pages.append([])
+        x, y = slots[i % len(slots)]
+        pages[-1].append(Placed(st, x, y))
+    return pages
+
+
+JAR_STEPS = [
+    "Print on a letter sheet of 2 half-letter labels, actual size (no scaling).",
+    "Load the printed sheet face up, set the panel origin at its top-left corner.",
+    "Register the 4 crosshairs (Quick is fine once the machine is calibrated).",
+    "Kiss cut: through the label, not the backing.",
+    "Peel the labels.",
+]
+
+
+def make_jobs(items, name="Jar labels", slug="jar-labels", jobs_dir=None, date=None,
+              font=None, overwrite=False, blank_preview=False, log=print):
+    """Nest the labels on letter sheets and write one job folder per sheet."""
+    import datetime
+    from . import job as J
+    stickers = build(items, font=font)
+    pages = grid_pages(stickers)
+    base = J.jobs_dir(jobs_dir)
+    date = date or datetime.date.today().isoformat()
+    folders = [base / f"{date}-{slug}" if len(pages) == 1 else base / f"{date}-{slug}-{n + 1}"
+               for n in range(len(pages))]
+    if not overwrite:
+        clash = [f for f in folders if f.exists()]
+        if clash:
+            raise FileExistsError(f"{clash[0]} exists (use --overwrite, or --slug for a new job)")
+    created = datetime.datetime.now().replace(microsecond=0)
+    for n, (placed, folder) in enumerate(zip(pages, folders)):
+        title = name if len(pages) == 1 else f"{name} {n + 1}"
+        desc = f"{name.lower()}, {len(items)} designs ({len(placed)} on this sheet)"
+        J.write_job(folder, title, placed, created=created, blank_preview=blank_preview,
+                    description=desc, steps=JAR_STEPS)
+        log(f"{folder}  ({len(placed)} labels)")
+    return folders

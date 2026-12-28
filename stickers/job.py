@@ -104,7 +104,8 @@ def cut_svg(paths_in):
     return "\n".join(out) + "\n"
 
 
-def write_job(folder, name, placed, notes="", created=None, blank_preview=False):
+def write_job(folder, name, placed, notes="", created=None, blank_preview=False,
+              description=None, steps=None):
     """Check and write one page as a job folder. Raises LayoutError if a hard check fails."""
     paths = page_paths_in(placed)
     problems = L.check_paths(paths)
@@ -122,7 +123,7 @@ def write_job(folder, name, placed, notes="", created=None, blank_preview=False)
            "print": "print.pdf", "cut": "cut.svg", "preview": "preview.png",
            "stickers": len(placed), "notes": notes,
            "paper": "labels-2x-half-letter",
-           "description": notes or f"Sticker sheet: {len(placed)} stickers on two half-letter labels.",
-           "steps": STICKER_STEPS}
+           "description": description or notes or f"Sticker sheet: {len(placed)} stickers on two half-letter labels.",
+           "steps": list(steps or STICKER_STEPS)}
     (folder / "job.json").write_text(json.dumps(job, indent=2) + "\n")
     return job

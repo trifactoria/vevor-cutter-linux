@@ -593,6 +593,20 @@ rows joined at the hands), `feet_y` (the centre of the feet loop). Use
 `side = "right"` when the pole is on the right of the figure. A hole is cut
 between hands and feet; if a sticker has none, the command warns.
 
+### Jar labels
+
+`vevor-stickers jars` makes pantry jar labels (3.25 x 1.75 in, rounded
+corners) from `NAME:KIND` items: 4 per half-letter label, 8 per sheet, one job
+folder per sheet (`DATE-jar-labels-1`, `-2`, ...). The cut line is the
+rounded outline and the printed frame sits 0.04 in inside it, so the blade
+doesn't eat the border. Kinds: `lentil chickpea bean rice oat grain pasta
+quinoa flour sugar`. `--font FILE.ttf` sets the name font (default DejaVu Sans
+Bold).
+
+```bash
+./scripts/vevor-stickers jars "Lentils:lentil" "Black Beans:bean" "Oats:oat" --font MyFont.ttf
+```
+
 Cut-line quality: every outline is grown by the border, opened with a 1.5 mm
 disk (so no spike or needle thinner than that is left, as on antennae), closed
 and smoothed. Only the largest piece is kept. Holes of 20 mm² or more are cut
