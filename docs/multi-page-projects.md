@@ -17,7 +17,7 @@ selected page: give each page its own `print.pdf`, or point several pages at
 one PDF and set `print_page` (1-based; `lp -o page-ranges=N`). In code use
 `stickers.job.write_project(folder, name, [(id, title, placed, description)])`
 (each page passes the usual hard checks), or `vevor-stickers jars ITEMS
---styles classic,pill,chamfer` (one page per style, and per sheet when the
+--styles classic,pill,chamfer,art` (one page per style, and per sheet when the
 labels need more than one; add a style in `jarlabels.STYLES` and
 `shape_points`). To wrap sheets you already made, `vevor-stickers combine
 JOB_ID... --name N --slug S` copies them into pages and leaves the originals.

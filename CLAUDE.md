@@ -67,6 +67,9 @@ optical eye, no contour-cut support) from Linux.
 - `stickers/`: `vevor-stickers`, images to print-and-cut sticker job folders
   (cutout, outlines, nesting) and `vevor-stickers jars` (pantry jar labels,
   8 per sheet). The tests need numpy, Pillow and opencv and skip without them.
+  `stickers/artlabels.py`: ten shaped jar-label styles (`jars --styles art`), Pacifico bundled in
+  `stickers/fonts/`; geometry rules in `tests/test_artlabels.py`, picture from
+  `scripts/jar-art-contact-sheet.py`.
 - `crafts/`: `vevor-crafts`, paper crafts as print-and-cut jobs (see
   `crafts/README.md`). Images and texts come from the user's own config
   directory, never from the repo.

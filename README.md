@@ -653,6 +653,26 @@ Bold).
 ./scripts/vevor-stickers jars "Lentils:lentil" "Black Beans:bean" "Oats:oat" --font MyFont.ttf
 ```
 
+#### Shaped styles (artsy labels)
+
+`vevor-stickers jars --styles art` (no items: the ten pantry names) writes one
+project "Pantry jar labels" with ten pages, every page a full letter sheet of
+the same ten labels in one cut style: scalloped badge, ribbon with swallow
+tails, arch with a sun fan and two star cut-outs, leaf wreath, notched
+honeycomb hexagon, hang tag with a hole and string loop, rounded rectangle with
+a bite in the shape of the ingredient's grain, starburst seal, cloud, art deco
+steps. Mix with the plain ones (`--styles classic,scallop,deco`) or name the
+styles you want; `stickers/artlabels.py` holds them. Names are in Pacifico
+(bundled, SIL OFL; `$VEVOR_LABEL_FONT` or `--font` overrides). Rules every
+label meets (tested in `tests/test_artlabels.py`): the cut is closed paths
+only, nothing narrower than 1.5 mm and no gap narrower than that, printed
+detail at least 1 mm inside every cut path (holes too), 0.6 mm of paper colour
+past the cut line, five labels per half-letter label clear of the seam, and
+the page passes the usual hard checks. `scripts/jar-art-contact-sheet.py`
+renders the picture below.
+
+![shaped jar labels](docs/img/jar-art-contact-sheet.png)
+
 Cut-line quality: every outline is grown by the border, opened with a 1.5 mm
 disk (so no spike or needle thinner than that is left, as on antennae), closed
 and smoothed. Only the largest piece is kept. Holes of 20 mm² or more are cut
