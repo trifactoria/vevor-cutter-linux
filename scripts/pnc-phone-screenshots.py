@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """390 px phone screenshots of vevor-pnc on the demo library, for PRs and docs.
 
-    uv run --no-project --with playwright python scripts/pnc-phone-screenshots.py OUT_DIR
+    uv run --no-project --with playwright --with pillow --with numpy --with opencv-python-headless python scripts/pnc-phone-screenshots.py OUT_DIR
 
 Simulated cutter only, the USB presence check is faked (no device is looked
 at or opened), and printing is a dry run: nothing reaches the cutter or the
@@ -11,6 +11,7 @@ test-svg/jobs (made-up demo jobs) plus the built-in projects.
 
 import json
 import os
+import shutil
 import sys
 import tempfile
 import threading
@@ -29,7 +30,15 @@ def main(out):
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     tmp = tempfile.mkdtemp()
-    os.environ["VEVOR_JOBS_DIR"] = str(ROOT / "test-svg" / "jobs")
+    # the demo library: test-svg/jobs plus a made-up multi-page project (3 label styles)
+    jobs = Path(tmp) / "jobs"
+    shutil.copytree(ROOT / "test-svg" / "jobs", jobs)
+    from stickers import jarlabels
+    jarlabels.make_project(["Lentils:lentil", "Chickpeas:chickpea", "Black Beans:bean", "White Rice:rice",
+                            "Oats:oat", "Quinoa:quinoa", "Flour:flour", "Sugar:sugar"],
+                           ["classic", "pill", "chamfer"], "Pantry labels", "pantry-labels", jobs,
+                           "2026-12-28", log=lambda *_: None)
+    os.environ["VEVOR_JOBS_DIR"] = str(jobs)
     os.environ["VEVOR_PNC_CONFIG_DIR"] = tmp + "/cfg"
     os.environ["VEVOR_PNC_STATE_DIR"] = tmp + "/state"
     from pnc import config, server
@@ -76,6 +85,15 @@ def main(out):
         ph.goto(base + "/#/")
         ph.wait_for_selector(".jobcard img")
         shot("01-library-390.png")
+        # a multi-page project: its library card, then the page picker (page 2 picked)
+        ph.locator(".jobcard", has_text="Pantry labels").scroll_into_view_if_needed()
+        shot("09-library-multipage-card-390.png", full=False, wait=300)
+        ph.goto(base + "/#/project/2026-12-28-pantry-labels")
+        ph.wait_for_selector(".pagebtn")
+        ph.locator(".pagebtn", has_text="Pill").click()
+        ph.wait_for_timeout(500)
+        ph.locator("#pPagesCard").scroll_into_view_if_needed()
+        shot("10-page-picker-390.png", full=True, wait=500)
         # a job page
         ph.goto(base + "/#/project/2026-12-25-pnc-demo-4-marks")
         ph.wait_for_selector("#pName:not(:empty)")

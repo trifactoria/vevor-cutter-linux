@@ -35,11 +35,22 @@ def main(argv=None):
     j.add_argument("items", nargs="+", help="'Black Beans:bean' (kinds: see stickers/jarlabels.py; default grain)")
     j.add_argument("--name", default="Jar labels")
     j.add_argument("--slug", default="jar-labels")
+    j.add_argument("--styles", help="comma-separated label styles (classic, pill, chamfer): one project "
+                   "with one page per style (and per sheet), instead of one job per sheet")
     j.add_argument("--font", help="TTF file for the label names (default DejaVu Sans Bold)")
     j.add_argument("--jobs-dir")
     j.add_argument("--date")
     j.add_argument("--overwrite", action="store_true")
     j.add_argument("--blank-preview", action="store_true")
+
+    m = sub.add_parser("combine", help="copy existing job folders into one multi-page project "
+                                       "(the originals stay)")
+    m.add_argument("jobs", nargs="+", help="job folders, one page each")
+    m.add_argument("--name", required=True)
+    m.add_argument("--slug", required=True)
+    m.add_argument("--jobs-dir")
+    m.add_argument("--date")
+    m.add_argument("--description", default="")
 
     a = ap.parse_args(argv)
     try:
@@ -47,8 +58,23 @@ def main(argv=None):
             model = a.model or ("birefnet-portrait" if a.portrait else "birefnet-general")
             C.run(a.photos, a.out, model=model)
             return 0
+        if a.cmd == "combine":
+            import datetime
+            from . import job as J
+            folder = J.jobs_dir(a.jobs_dir) / f"{a.date or datetime.date.today().isoformat()}-{a.slug}"
+            if folder.exists():
+                raise FileExistsError(f"{folder} exists")
+            J.combine_jobs(folder, a.name, [J.jobs_dir(a.jobs_dir) / j if "/" not in j else j for j in a.jobs],
+                           a.description)
+            print(folder)
+            return 0
         if a.cmd == "jars":
             from . import jarlabels
+            if a.styles:
+                jarlabels.make_project(a.items, [x.strip() for x in a.styles.split(",") if x.strip()],
+                                       a.name, a.slug, a.jobs_dir, a.date, a.font, a.overwrite,
+                                       a.blank_preview)
+                return 0
             jarlabels.make_jobs(a.items, a.name, a.slug, a.jobs_dir, a.date, a.font,
                                 a.overwrite, a.blank_preview)
             return 0

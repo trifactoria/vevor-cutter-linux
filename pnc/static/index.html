@@ -59,6 +59,15 @@
   .jobcard .body { padding:10px 12px 12px; display:flex; flex-direction:column; gap:5px; flex:1; }
   .jobcard .name { font-weight:700; font-size:16px; }
   .jobcard .desc { font-size:14px; color:#444; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+  .strip { display:flex; gap:4px; margin-top:4px; }
+  .strip img { width:36px; height:46px; object-fit:contain; background:#f6f6f3; border-radius:4px; box-shadow:0 0 0 1px var(--line); }
+  .strip .more { align-self:center; font-size:13px; color:#555; padding-left:2px; }
+  .badge.pages { background:#e8eefc; color:#1f4fb8; }
+  .pagegrid { display:grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap:8px; margin-top:8px; }
+  .pagebtn { display:flex; flex-direction:column; gap:4px; align-items:stretch; text-align:left; padding:6px; background:#fff; color:inherit; border:none; border-radius:10px; box-shadow:0 0 0 1px var(--line); font-weight:600; font-size:14px; }
+  .pagebtn img { width:100%; aspect-ratio:8.5 / 11; object-fit:contain; background:#f6f6f3; border-radius:6px; display:block; }
+  .pagebtn.sel { box-shadow:0 0 0 3px var(--blue); background:#f2f7ff; }
+  .pagebtn .t { overflow-wrap:anywhere; }
   /* project */
   .two { display:grid; grid-template-columns: minmax(260px, 420px) minmax(0, 1fr); gap:22px; align-items:start; }
   .flowgrid { display:grid; grid-template-columns: minmax(280px, 1fr) minmax(0, 520px); gap:18px; align-items:start; }
@@ -192,6 +201,11 @@
       <div class="row" style="margin-top:0"><span class="badge" id="pPaper"></span><span class="small" id="pDate"></span></div>
       <h1 id="pName"></h1>
       <p id="pDesc" style="font-size:17px; margin:6px 0 14px"></p>
+      <div class="card" id="pPagesCard" style="display:none">
+        <h3>Pick a page <span class="small" id="pPagesCount"></span></h3>
+        <div class="pagegrid" id="pPages"></div>
+        <div class="small" id="pPageNote" style="margin-top:8px"></div>
+      </div>
       <div class="card" id="pLoad">
         <h3>Paper to load</h3>
         <div id="pLoadText"></div>
@@ -504,14 +518,19 @@ function show(v, arg) {
 
 // ------------------------------------------------------------ library
 async function getLib() { LIB = await (await fetch("/api/library")).json(); return LIB; }
+function previewUrl(id, page) {
+  return `/api/library/${encodeURIComponent(id)}/preview.png` + (page ? "?page=" + encodeURIComponent(page) : "");
+}
+function jobTitle(j) { return j.page_title ? `${j.name} · ${j.page_title}` : j.name; }
 function jobCard(j, href) {
   const c = document.createElement("button"); c.className = "jobcard";
   const date = (j.created || "").replace("T", " ").slice(0, 10);
-  const thumb = j.has_preview ? `<img loading="lazy" alt="" src="/api/library/${encodeURIComponent(j.id)}/preview.png">` : '<span class="big">✂</span>';
+  const thumb = j.has_preview ? `<img loading="lazy" alt="" src="${previewUrl(j.id, j.pages && j.pages.length ? j.pages[0].id : null)}">` : '<span class="big">✂</span>';
   c.innerHTML = `<div class="thumb">${thumb}</div>
     <div class="body"><div class="name">${esc(j.name)}</div>
-    <div>${paperBadge(j.paper, j.paper_label)} ${j.builtin ? '<span class="badge tool">built in</span>' : ""}</div>
+    <div>${paperBadge(j.paper, j.paper_label)} ${j.page_count > 1 ? `<span class="badge pages">${j.page_count} pages</span>` : ""} ${j.builtin ? '<span class="badge tool">built in</span>' : ""}</div>
     <div class="desc">${esc(j.description || "")}</div>
+    ${j.page_count > 1 ? `<div class="strip">${j.pages.slice(0, 4).filter(p => p.has_preview).map(p => `<img loading="lazy" alt="${esc(p.title)}" title="${esc(p.title)}" src="${previewUrl(j.id, p.id)}">`).join("")}${j.page_count > 4 ? `<span class="more">+${j.page_count - 4}</span>` : ""}</div>` : ""}
     ${j.builtin ? "" : `<div class="small">${esc(date)}</div>`}
     ${j.error ? `<div class="small bad">${esc(j.error)}</div>` : ""}</div>`;
   c.onclick = () => go(href || "#/project/" + encodeURIComponent(j.id));
@@ -546,42 +565,70 @@ function trueSizeHtml(ts) {
   if (!ts) return `<div class="note">Not calibrated yet: vinyl cuts use ${S ? fmt(S.config.units_per_mm, 1) : "40"} units/mm on both axes, so they can come out taller, wider or skewed. Run <a href="#/project/builtin-calibrate-size">Calibrate size</a> once.</div>`;
   return `<div class="okbox">X ${fmt(ts.x_upm, 3)} units/mm (scale ${fmt(ts.x_scale, 4)}) · Y ${fmt(ts.y_upm, 3)} units/mm (scale ${fmt(ts.y_scale, 4)}) · skew ${fmt(ts.skew_deg, 3)}°<br><span class="small">From the ${esc(ts.source || "calibration")}${ts.saved ? ", " + esc(ts.saved.replace("T", " ").slice(0, 16)) : ""}. It assumes the printer is accurate at actual size.</span></div>`;
 }
-async function loadProject(id) {
+let projPage = null;     // id of the page picked on the project page (null: the job has no pages)
+async function loadProject(id, page) {
   if (!LIB) await getLib();
   const r = await fetch("/api/library/" + encodeURIComponent(id));
   const j = await r.json();
   if (j.error) { showError(j.error); return; }
   project = j;
-  const paper = j.paper ? LIB.papers[j.paper] : null;
-  $("pImg").src = j.has_preview ? `/api/library/${encodeURIComponent(j.id)}/preview.png` : "";
-  $("pImg").style.display = j.has_preview ? "block" : "none";
-  $("pPaper").outerHTML = `<span class="badge ${esc(j.paper || "")}" id="pPaper">${esc(j.paper_label || "paper not set")}</span>`;
+  projPage = j.pages.length ? (j.pages.some(p => p.id === page) ? page : j.pages[0].id) : null;
+  $("pResult").innerHTML = "";
+  renderProject();
+}
+function renderPagePicker(j) {
+  $("pPagesCard").style.display = j.pages.length > 1 ? "block" : "none";
+  $("pPagesCount").textContent = `${j.pages.length} pages: print and cut one`;
+  const g = $("pPages"); g.innerHTML = "";
+  for (const p of j.pages) {
+    const b = document.createElement("button");
+    b.className = "pagebtn" + (p.id === projPage ? " sel" : "");
+    b.setAttribute("aria-pressed", p.id === projPage ? "true" : "false");
+    b.innerHTML = (p.has_preview ? `<img loading="lazy" alt="" src="${previewUrl(j.id, p.id)}">` : "") + `<span class="t">${esc(p.title)}</span>`;
+    b.onclick = () => { projPage = p.id; $("pResult").innerHTML = ""; renderProject(); };
+    g.appendChild(b);
+  }
+}
+function renderProject() {
+  const j = project;
+  const pg = j.pages.find(p => p.id === projPage) || null;     // the picked page, or the job itself
+  const cur = pg || j;
+  const paperKey = pg ? pg.paper : j.paper, paperLabel = pg ? pg.paper_label : j.paper_label;
+  const paper = paperKey ? LIB.papers[paperKey] : null;
+  renderPagePicker(j);
+  $("pImg").src = cur.has_preview ? previewUrl(j.id, pg ? pg.id : null) : "";
+  $("pImg").style.display = cur.has_preview ? "block" : "none";
+  $("pPaper").outerHTML = `<span class="badge ${esc(paperKey || "")}" id="pPaper">${esc(paperLabel || "paper not set")}</span>`;
   $("pDate").textContent = j.builtin ? "built in" : (j.created || "").replace("T", " ").slice(0, 16);
   $("pName").textContent = j.name;
+  $("pPageNote").innerHTML = pg ? `<b>${esc(pg.title)}</b>${pg.description ? ": " + esc(pg.description) : ""}` : "";
   $("pDesc").textContent = j.description || "";
   $("pLoadText").innerHTML = paper ? `<b>${esc(paper.detail)}</b><div style="margin:4px 0">${esc(paper.load)}</div><div class="small">${esc(paper.depth)}</div>`
     : `<span class=warn>The job doesn't say. Check its notes.</span>`;
-  $("pSteps").innerHTML = (j.steps || []).map(s => `<li>${esc(s)}</li>`).join("");
+  const steps = cur.steps || [];
+  $("pSteps").innerHTML = steps.map(s => `<li>${esc(s)}</li>`).join("");
   $("pInstr").innerHTML = j.has_instructions ? `<a href="/api/library/${encodeURIComponent(j.id)}/instructions.pdf" target="_blank">Open the instructions (PDF)</a>
      <a href="/api/library/${encodeURIComponent(j.id)}/instructions.pdf" target="_blank"><img alt="instructions, page 1" src="/api/library/${encodeURIComponent(j.id)}/instructions.png" onerror="this.remove()"></a>` : "";
-  $("pStepsCard").style.display = (j.steps || []).length || j.has_instructions ? "block" : "none";
+  $("pStepsCard").style.display = steps.length || j.has_instructions ? "block" : "none";
   const isCal = j.kind === "calibrate-size" || j.kind === "test-square";
   $("pTrue").style.display = isCal ? "block" : "none";
   $("pRuler").open = j.kind === "test-square";
-  const vinyl = j.paper === "vinyl";
+  const vinyl = paperKey === "vinyl";
   $("pPrintBox").style.display = vinyl ? "none" : "block";
   $("btnPrint").style.display = vinyl ? "none" : "";
-  $("btnPrint").disabled = !j.has_print;
-  $("btnPrint").title = j.has_print ? "" : "no print.pdf in the job";
-  $("printerName").textContent = "Printer: " + LIB.printer + (LIB.dry_run ? " (dry run: lp is not run)" : "") + ". Letter, actual size, colour.";
+  $("btnPrint").disabled = !cur.has_print;
+  $("btnPrint").textContent = pg && j.pages.length > 1 ? `Print “${pg.title}”` : "Print";
+  $("btnPrint").title = cur.has_print ? "" : "no print.pdf in the job";
+  $("btnCutProj").textContent = pg && j.pages.length > 1 ? `Cut “${pg.title}” →` : "Cut →";
+  $("printerName").textContent = "Printer: " + LIB.printer + (LIB.dry_run ? " (dry run: lp is not run)" : "") + ". Letter, actual size, colour."
+    + (pg && pg.print_page > 1 ? ` Prints page ${pg.print_page} of the job's PDF only.` : "");
   if (!$("optQuality").options.length) { fillSelect($("optQuality"), LIB.qualities, "High"); fillSelect($("optMedia"), LIB.media, "Stationery"); }
-  $("pResult").innerHTML = "";
   render();
 }
-$("btnPrint").onclick = async () => { $("pResult").innerHTML = "Printing…"; $("pResult").innerHTML = printResult(await api("/api/print", {id: project.id, ...printOpts()})); };
+$("btnPrint").onclick = async () => { $("pResult").innerHTML = "Printing…"; $("pResult").innerHTML = printResult(await api("/api/print", {id: project.id, page: projPage, ...printOpts()})); };
 $("btnOpen").onclick = async () => { const r = await api("/api/open-folder", {id: project.id}); $("pResult").textContent = r.error ? "" : "Opened " + r.opened; };
 $("btnCutProj").onclick = async () => {
-  const r = await api("/api/load-job", {id: project.id});
+  const r = await api("/api/load-job", {id: project.id, page: projPage});
   if (r.error) return;
   await loadJob(true);
   flowStep = "load";
@@ -721,11 +768,11 @@ async function cutFlow(pen) {
   if (!S.registered) { showError(j.vinyl ? "Load the job first." : "Register first: set the marks in the Registration step."); return; }
   const w = (j && j.seam_warnings) || [];
   const mw = (S.metrics && S.metrics.warnings) || [];
-  let html = `<div class="confirmjob">${pen ? "Draw" : "Cut"} <b>${esc(j.name)}</b><br>on <b>${esc(paperName(j))}</b></div>`;
+  let html = `<div class="confirmjob">${pen ? "Draw" : "Cut"} <b>${esc(j.name)}</b>${j.page_title ? `<br>page <b>${esc(j.page_title)}</b>` : ""}<br>on <b>${esc(paperName(j))}</b></div>`;
   html += pen ? "<p>Pen in the holder, panel force low, paper loaded?</p>" : (j.vinyl ? "<p>Blade in, vinyl loaded, origin set, depth for a kiss cut?</p>" : "<p>Blade in, sheet loaded, nothing touched since the marks were set?</p>");
   if (w.length || mw.length) html += "<p><b>Warnings:</b></p><ul>" + [...w.map(x => x.message), ...mw].map(m => `<li>${esc(m)}</li>`).join("") + "</ul>";
   const verb = pen ? "Draw" : "Cut";
-  const ok = await confirmDlg(pen ? "Pen test" : "Cut", html, (w.length || mw.length) ? `${verb} anyway` : `${verb} “${j.name}”`);
+  const ok = await confirmDlg(pen ? "Pen test" : "Cut", html, (w.length || mw.length) ? `${verb} anyway` : `${verb} “${jobTitle(j)}”`);
   if (ok) api("/api/cut", {confirm: true, pen_test: pen, expect: key});
 }
 $("btnCut").onclick = () => cutFlow(false);
@@ -840,7 +887,7 @@ function renderStopbar(busy) {
   document.body.classList.toggle("busy", busy);
   if (!busy) return;
   const pr = S.progress, j = S.job;
-  $("stopWhat").textContent = `${{cut: "Cutting", "pen-test": "Pen test", drift: "Drift test"}[S.busy] || S.busy}${j ? ": " + j.name : ""}`;
+  $("stopWhat").textContent = `${{cut: "Cutting", "pen-test": "Pen test", drift: "Drift test"}[S.busy] || S.busy}${j ? ": " + jobTitle(j) : ""}`;
   $("stopProg").textContent = `${pr[0]} / ${pr[1]} commands`;
   $("prog").style.width = pr[1] ? (100 * pr[0] / pr[1]) + "%" : "0";
 }
@@ -848,7 +895,7 @@ function render() {
   if (!S) return;
   const j = S.job;
   const c = S.cutter, connected = !!(c && c.connected), busy = !!S.busy;
-  $("jobname").textContent = j ? `${j.name}  ·  ${j.paths} paths${j.folds ? `  ·  ${j.folds} fold lines (not cut)` : ""}` : "";
+  $("jobname").textContent = j ? `${jobTitle(j)}  ·  ${j.paths} paths${j.folds ? `  ·  ${j.folds} fold lines (not cut)` : ""}` : "";
   $("navFlow").style.display = j ? "" : "none";
   $("conn").textContent = connected ? (c.backend === "sim" ? "simulated cutter" : "cutter connected") : "not connected";
   $("conn").className = "pill" + (connected ? " on" : "");
@@ -987,7 +1034,7 @@ function render() {
   const canCut = connected && !busy && S.registered && S.transform && m && !m.refusals.length;
   $("btnCut").disabled = !canCut; $("btnPen").disabled = !canCut;
   $("cutWhy").innerHTML = canCut || busy ? "" : `<div class="note">${!connected ? "Connect the cutter first (step 2)." : !S.registered ? "Register first: set the marks in the Registration step." : "The registration is refused: see the numbers below."}</div>`;
-  $("cutWhat").innerHTML = `<div class="confirmjob">Job <b>${esc(j.name)}</b> · paper <b>${esc(paperName(j))}</b></div>`;
+  $("cutWhat").innerHTML = `<div class="confirmjob">Job <b>${esc(j.name)}</b>${j.page_title ? ` · page <b>${esc(j.page_title)}</b>` : ""} · paper <b>${esc(paperName(j))}</b></div>`;
   $("btnCorner").disabled = $("btnCorner2").disabled = !connected || busy || !S.transform;
   $("btnStop").disabled = !busy;
   $("btnReload").disabled = busy;

@@ -116,10 +116,41 @@ def icon(d, kind, cx, cy, r, k):
             ell(x, y, R * .3, R * .1, (235, 205, 120), ang)
 
 
-def cut_outline(w=None, h=None, radius=None, per_corner=12):
-    """The rounded-rectangle cut path in px (closed, no repeated end point)."""
+# Label styles: one page of a project per style.  style -> (title, what it is)
+STYLES = {
+    "classic": "rounded corners (0.12 in)",
+    "pill": "stadium: fully rounded ends",
+    "chamfer": "cut corners (0.2 in, 45 degrees)",
+}
+CHAMFER_IN = 0.2
+
+
+def shape_points(style, w, h, inset=0.0, per_corner=12):
+    """The outline of a label style, `inset` px inside the cut line, as float
+    points (closed, no repeated end point)."""
+    if style not in STYLES:
+        raise ValueError(f"unknown label style {style!r} (use {', '.join(STYLES)})")
+    if style == "chamfer":
+        c = CHAMFER_IN * DPI - inset * (2 - math.sqrt(2))
+        x0, y0, x1, y1 = inset, inset, w - inset, h - inset
+        return [(x0 + c, y0), (x1 - c, y0), (x1, y0 + c), (x1, y1 - c), (x1 - c, y1), (x0 + c, y1),
+                (x0, y1 - c), (x0, y0 + c)]
+    r = (h / 2 if style == "pill" else RADIUS_IN * DPI) - inset
+    x0, y0, x1, y1 = inset, inset, w - inset, h - inset
+    pts = []
+    for cx, cy, a0 in ((x1 - r, y0 + r, -90), (x1 - r, y1 - r, 0), (x0 + r, y1 - r, 90), (x0 + r, y0 + r, 180)):
+        for i in range(per_corner + 1):
+            a = math.radians(a0 + 90 * i / per_corner)
+            pts.append((cx + r * math.cos(a), cy + r * math.sin(a)))
+    return pts
+
+
+def cut_outline(w=None, h=None, radius=None, per_corner=12, style="classic"):
+    """The cut path in px (closed, no repeated end point)."""
     w = w or int(round(LABEL_W_IN * DPI))
     h = h or int(round(LABEL_H_IN * DPI))
+    if style != "classic":
+        return np.rint(np.array(shape_points(style, w, h, 0, per_corner))).astype(np.int32)
     r = radius if radius is not None else RADIUS_IN * DPI
     pts = []
     for cx, cy, a0 in ((w - r, r, -90), (w - r, h - r, 0), (r, h - r, 90), (r, r, 180)):
@@ -129,7 +160,7 @@ def cut_outline(w=None, h=None, radius=None, per_corner=12):
     return np.rint(np.array(pts)).astype(np.int32)
 
 
-def label_sticker(name, kind="grain", font=None):
+def label_sticker(name, kind="grain", font=None, style="classic"):
     """One label as a Sticker: art exactly the cut outline's box, rounded cut path."""
     W, H = int(round(LABEL_W_IN * DPI)), int(round(LABEL_H_IN * DPI))
     k = SS
@@ -138,12 +169,19 @@ def label_sticker(name, kind="grain", font=None):
     ins = int(round(INSET_IN * DPI))
     rad = int(round(RADIUS_IN * DPI))
     # paper colour to the very edge (the blade trims it), frame just inside
-    d.rounded_rectangle([0, 0, W * k - 1, H * k - 1], radius=rad * k, fill=CREAM)
-    d.rounded_rectangle([ins * k, ins * k, (W - ins) * k - 1, (H - ins) * k - 1],
-                        radius=(rad - ins) * k, outline=PLUM, width=7 * k)
     g = ins + 16
-    d.rounded_rectangle([g * k, g * k, (W - g) * k - 1, (H - g) * k - 1],
-                        radius=26 * k, outline=GOLD, width=2 * k)
+    if style == "classic":
+        d.rounded_rectangle([0, 0, W * k - 1, H * k - 1], radius=rad * k, fill=CREAM)
+        d.rounded_rectangle([ins * k, ins * k, (W - ins) * k - 1, (H - ins) * k - 1],
+                            radius=(rad - ins) * k, outline=PLUM, width=7 * k)
+        d.rounded_rectangle([g * k, g * k, (W - g) * k - 1, (H - g) * k - 1],
+                            radius=26 * k, outline=GOLD, width=2 * k)
+    else:
+        def poly(inset):
+            return [(x * k, y * k) for x, y in shape_points(style, W, H, inset, 24)]
+        d.polygon(poly(0), fill=CREAM)
+        d.line(poly(ins) + [poly(ins)[0]], fill=PLUM, width=7 * k, joint="curve")
+        d.line(poly(g) + [poly(g)[0]], fill=GOLD, width=2 * k, joint="curve")
     cx, cy, r = 150, int(H * .43), 95
     d.ellipse([(cx - r) * k, (cy - r) * k, (cx + r) * k, (cy + r) * k],
               fill=(236, 226, 206), outline=PLUM, width=4 * k)
@@ -158,21 +196,25 @@ def label_sticker(name, kind="grain", font=None):
     d.text(((270 + (avail - tw) / 2) * k, (int(H * .43) - fs * 0.62) * k), name, font=f, fill=PLUM)
     sf = _small(25 * k)
     y = H - 92
-    d.text((60 * k, y * k), "Filled", font=sf, fill=GRAY)
-    d.line([(150 * k, (y + 30) * k), ((W // 2 + 10) * k, (y + 30) * k)], fill=GRAY, width=2 * k)
+    fm = 130 if style == "pill" else 60       # the round ends of a pill need the footer moved in
+    d.text((fm * k, y * k), "Filled", font=sf, fill=GRAY)
+    d.line([((fm + 90) * k, (y + 30) * k), ((W // 2 + 10) * k, (y + 30) * k)], fill=GRAY, width=2 * k)
     d.text(((W // 2 + 30) * k, y * k), "Best by", font=sf, fill=GRAY)
-    d.line([((W // 2 + 150) * k, (y + 30) * k), ((W - 60) * k, (y + 30) * k)], fill=GRAY, width=2 * k)
+    d.line([((W // 2 + 150) * k, (y + 30) * k), ((W - fm) * k, (y + 30) * k)], fill=GRAY, width=2 * k)
     art = im.resize((W, H), Image.LANCZOS)
     # round the corners with the cut outline itself
     mask = Image.new("L", (W * k, H * k), 0)
-    ImageDraw.Draw(mask).rounded_rectangle([0, 0, W * k - 1, H * k - 1], radius=rad * k, fill=255)
+    if style == "classic":
+        ImageDraw.Draw(mask).rounded_rectangle([0, 0, W * k - 1, H * k - 1], radius=rad * k, fill=255)
+    else:
+        ImageDraw.Draw(mask).polygon([(x * k, y * k) for x, y in shape_points(style, W, H, 0, 24)], fill=255)
     art.putalpha(mask.resize((W, H), Image.LANCZOS))
-    return Sticker(art, [cut_outline(W, H, rad)], label=name, style="jarlabel")
+    return Sticker(art, [cut_outline(W, H, rad, style=style)], label=name, style="jarlabel")
 
 
-def build(items, font=None):
+def build(items, font=None, style="classic"):
     """items: ['Name:kind', ...] -> list of Stickers."""
-    return [label_sticker(*parse_item(t), font=font) for t in items]
+    return [label_sticker(*parse_item(t), font=font, style=style) for t in items]
 
 
 # Top-left px of each slot on a letter page: 2 columns x 2 rows on each half
@@ -226,3 +268,36 @@ def make_jobs(items, name="Jar labels", slug="jar-labels", jobs_dir=None, date=N
                     description=desc, steps=JAR_STEPS)
         log(f"{folder}  ({len(placed)} labels)")
     return folders
+
+
+def make_project(items, styles, name="Jar labels", slug="jar-labels", jobs_dir=None, date=None,
+                 font=None, overwrite=False, blank_preview=False, log=print):
+    """One project folder, one page per style (and per sheet, when the labels
+    need more than one): every page a full letter sheet of the labels in that
+    style.  Pick the page you like in the page, print it, cut it."""
+    import datetime
+    import shutil
+    from . import job as J
+    styles = list(styles)
+    if not styles or len(set(styles)) != len(styles):
+        raise ValueError("give each style once")
+    for st in styles:
+        if st not in STYLES:
+            raise ValueError(f"unknown label style {st!r} (use {', '.join(STYLES)})")
+    folder = J.jobs_dir(jobs_dir) / f"{date or datetime.date.today().isoformat()}-{slug}"
+    if folder.exists():
+        if not overwrite:
+            raise FileExistsError(f"{folder} exists (use --overwrite, or --slug for a new job)")
+        shutil.rmtree(folder)
+    pages = []
+    for st in styles:
+        sheets = grid_pages(build(items, font=font, style=st))
+        for n, placed in enumerate(sheets):
+            pid = st if len(sheets) == 1 else f"{st}-{n + 1}"
+            title = st.capitalize() if len(sheets) == 1 else f"{st.capitalize()} {n + 1}/{len(sheets)}"
+            pages.append((pid, title, placed, f"{STYLES[st]}; {len(placed)} labels on this sheet"))
+    job = J.write_project(folder, name, pages, created=datetime.datetime.now().replace(microsecond=0),
+                          description=f"{name.lower()}, {len(items)} designs in {len(styles)} styles",
+                          blank_preview=blank_preview, steps=JAR_STEPS)
+    log(f"{folder}  ({len(job['pages'])} pages)")
+    return folder

@@ -103,8 +103,8 @@ class Canvas:
                 + chunk(b"IDAT", zlib.compress(bytes(raw), 6)) + chunk(b"IEND", b""))
 
 
-def pdf_page(pdf, dpi, fmt="ppm"):
-    """First page of a PDF via pdftoppm.  Returns bytes (PPM or PNG), or None
+def pdf_page(pdf, dpi, fmt="ppm", page=1):
+    """One page (default the first) of a PDF via pdftoppm.  Returns bytes (PPM or PNG), or None
     when pdftoppm is missing."""
     exe = shutil.which("pdftoppm")
     if not exe:
@@ -112,18 +112,18 @@ def pdf_page(pdf, dpi, fmt="ppm"):
     with tempfile.TemporaryDirectory() as d:
         out = Path(d) / "page"
         fmt_flag = [] if fmt == "ppm" else [f"-{fmt}"]   # PPM is pdftoppm's default
-        r = subprocess.run([exe, "-r", str(dpi), "-f", "1", "-l", "1", "-singlefile", *fmt_flag, str(pdf), str(out)],
+        r = subprocess.run([exe, "-r", str(dpi), "-f", str(page), "-l", str(page), "-singlefile", *fmt_flag, str(pdf), str(out)],
                            capture_output=True, text=True)
         if r.returncode != 0:
             raise RuntimeError(f"pdftoppm failed on {pdf}: {r.stderr.strip()}")
         return (out.with_suffix("." + fmt)).read_bytes()
 
 
-def page_canvas(width_mm, height_mm, dpi, pdf=None, warnings=None):
+def page_canvas(width_mm, height_mm, dpi, pdf=None, warnings=None, pdf_page_no=1):
     w = int(round(width_mm / 25.4 * dpi))
     h = int(round(height_mm / 25.4 * dpi))
     if pdf:
-        data = pdf_page(pdf, dpi)
+        data = pdf_page(pdf, dpi, page=pdf_page_no)
         if data is None:
             if warnings is not None:
                 warnings.append("pdftoppm not found: preview drawn on white")
