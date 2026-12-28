@@ -1,4 +1,4 @@
-"""vevor-stickers CLI: cutout, sheet."""
+"""vevor-stickers CLI: cutout, sheet, jars."""
 import argparse
 import sys
 
@@ -31,11 +31,26 @@ def main(argv=None):
     s.add_argument("--overwrite", action="store_true")
     s.add_argument("--blank-preview", action="store_true", help="preview.png over a white page, without the art")
 
+    j = sub.add_parser("jars", help="jar labels (3.25 x 1.75 in, rounded) from NAME:KIND items")
+    j.add_argument("items", nargs="+", help="'Black Beans:bean' (kinds: see stickers/jarlabels.py; default grain)")
+    j.add_argument("--name", default="Jar labels")
+    j.add_argument("--slug", default="jar-labels")
+    j.add_argument("--font", help="TTF file for the label names (default DejaVu Sans Bold)")
+    j.add_argument("--jobs-dir")
+    j.add_argument("--date")
+    j.add_argument("--overwrite", action="store_true")
+    j.add_argument("--blank-preview", action="store_true")
+
     a = ap.parse_args(argv)
     try:
         if a.cmd == "cutout":
             model = a.model or ("birefnet-portrait" if a.portrait else "birefnet-general")
             C.run(a.photos, a.out, model=model)
+            return 0
+        if a.cmd == "jars":
+            from . import jarlabels
+            jarlabels.make_jobs(a.items, a.name, a.slug, a.jobs_dir, a.date, a.font,
+                                a.overwrite, a.blank_preview)
             return 0
         if len(a.inputs) == 1 and a.inputs[0].endswith(".toml"):
             spec = S.load_spec(a.inputs[0])
