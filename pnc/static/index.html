@@ -2,7 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1f2328">
 <title>vevor-pnc</title>
 <style>
   :root { --bg:#f3f2ee; --card:#fff; --ink:#1f2328; --mute:#667; --line:#e3e1da; --red:#d42020; --blue:#1e5ae6;
@@ -78,9 +79,6 @@
   .steppanel h3 { font-size:24px; margin:2px 0 10px; }
   .steppanel .direction { font-size:17px; margin:0 0 12px; }
   .navrow { display:flex; justify-content:space-between; gap:10px; margin-top:16px; padding-top:12px; border-top:1px solid var(--line); }
-  .busybar { display:none; background:#1f2328; color:#fff; border-radius:10px; padding:8px 12px; margin-bottom:10px; align-items:center; gap:10px; }
-  .busybar .progress { flex:1; height:10px; background:#444; border-radius:5px; overflow:hidden; }
-  .busybar .progress div { height:100%; background:#4d8dff; width:0; }
   details.more { margin-top:14px; }
   details.more > summary { cursor:pointer; font-weight:600; color:var(--mute); padding:6px 0; }
   /* jog */
@@ -105,6 +103,58 @@
   .drop { border:2px dashed #b9b6ad; border-radius:14px; padding:34px; text-align:center; background:#fbfaf7; }
   .kv { display:grid; grid-template-columns: auto 1fr; gap:4px 14px; font-size:15px; }
   .kv b { font-weight:600; }
+  /* cutter banner: under the header on every view */
+  #cutterBanner { display:none; padding:10px 18px; font-size:16px; font-weight:600; background:#fde2e2; color:#8a1414; border-bottom:1px solid #e08080; }
+  #cutterBanner.sim { background:var(--warn-soft); color:#6b4500; border-color:#ecd58a; }
+  #cutterBanner .small { font-weight:400; color:inherit; opacity:.85; }
+  /* stop bar: fixed at the bottom of the screen, on every view, while the cutter moves */
+  #stopbar { display:none; position:fixed; left:0; right:0; bottom:0; z-index:50; background:#1f2328; color:#fff;
+             padding:10px 14px calc(10px + env(safe-area-inset-bottom)); align-items:center; gap:12px; box-shadow:0 -4px 16px #0004; }
+  #stopbar .what { flex:1; min-width:0; font-size:15px; }
+  #stopbar .what b { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #stopbar .progress { height:8px; background:#444; border-radius:4px; overflow:hidden; margin-top:6px; }
+  #stopbar .progress div { height:100%; background:#4d8dff; width:0; }
+  #stopbar button { font-size:20px; font-weight:700; min-width:120px; min-height:56px; }
+  body.busy { padding-bottom:96px; }
+  .confirmjob { font-size:17px; background:var(--blue-soft); border:1px solid #c9d7fb; border-radius:10px; padding:10px 12px; margin:6px 0 10px; }
+  /* phones (390 px and up): one column, big tap targets, the step panel above the preview */
+  @media (max-width: 600px) {
+    body { font-size:17px; }
+    header { padding:8px 10px; gap:8px; }
+    header .job { flex-basis:100%; order:5; }
+    header a.nav { padding:10px 14px; font-size:15px; }
+    .wrap { padding:10px; }
+    button, .btn { min-height:48px; padding:10px 14px; }
+    button.big { min-height:56px; font-size:19px; }
+    td button { min-height:44px; padding:8px 12px; font-size:15px; }
+    select, input[type=number], input[type=text] { min-height:44px; font-size:17px; }
+    input[type=checkbox] { width:24px; height:24px; }
+    h1 { font-size:22px; }
+    .grid { grid-template-columns: minmax(0, 1fr); gap:10px; }
+    .jobcard { flex-direction:row; min-height:96px; }
+    .jobcard .thumb { width:96px; flex:0 0 96px; aspect-ratio:auto; border-bottom:none; border-right:1px solid var(--line); }
+    .jobcard .thumb .big { font-size:36px; }
+    .jobcard .body { padding:10px 12px; }
+    .projimg { max-height:45vh; object-fit:contain; }
+    #pActions .row button { flex:1 1 auto; }
+    #btnCutProj { flex-basis:100% !important; }
+    #previewSlotFlow { order:2; }
+    svg#preview { max-height:45vh; }
+    .steppanel { padding:14px 12px; }
+    .steppanel h3 { font-size:21px; }
+    .stepper { flex-wrap:nowrap; overflow-x:auto; -webkit-overflow-scrolling:touch; padding-bottom:4px; }
+    .stepper button { min-height:40px; font-size:14px; white-space:nowrap; flex:0 0 auto; }
+    .navrow button { min-width:110px; }
+    .modes { grid-template-columns: minmax(0, 1fr); }
+    .jogsteps button { min-width:0; flex:1; height:52px; }
+    .pad { grid-template-columns: repeat(3, 88px); grid-template-rows: repeat(3, 88px); }
+    .pad button { width:88px; height:88px; }
+    #btnSetMark { width:100%; }
+    [data-step="cut"] .row button.big { flex:1 1 auto; }
+    table { font-size:15px; }
+    dialog { width:calc(100vw - 24px); max-width:none; padding:16px; }
+    dialog .row button { flex:1; min-height:56px; font-size:18px; }
+  }
 </style>
 </head>
 <body>
@@ -115,6 +165,11 @@
   <span class="job" id="jobname"></span>
   <span class="pill" id="conn">not connected</span>
 </header>
+<div id="cutterBanner" role="status"></div>
+<div id="stopbar" role="alert">
+  <div class="what"><b id="stopWhat"></b><span id="stopProg" class="small"></span><div class="progress"><div id="prog"></div></div></div>
+  <button class="danger" id="btnStopBar">■ Stop</button>
+</div>
 <div class="wrap">
 <div id="error"></div>
 
@@ -235,7 +290,6 @@
   <div class="flowgrid">
     <div id="previewSlotFlow"></div>
     <div>
-      <div class="busybar" id="busybar"><span id="busyText"></span><div class="progress"><div id="prog"></div></div><button class="danger" id="btnStopBar">Stop</button></div>
       <div class="stepper" id="stepper"></div>
       <div class="steppanel">
         <div class="kicker" id="stepKicker"></div>
@@ -314,6 +368,8 @@
 
         <!-- step: cut -->
         <div data-step="cut">
+          <div id="cutWhat"></div>
+          <div id="cutWhy"></div>
           <div class="note" id="cutDepth"></div>
           <table id="metrics" style="margin-top:8px"></table>
           <div id="metricMsgs" class="small"></div>
@@ -585,7 +641,7 @@ function stepDone(s) {
   if (!S) return false;
   const c = S.cutter, m = S.metrics;
   return {load: false, connect: !!(c && c.connected), arrows: S.orientation_confirmed,
-          register: !!(S.transform && m && !m.refusals.length), drift: !!(S.last_drift && S.last_drift.result),
+          register: !!(S.registered && S.transform && m && !m.refusals.length), drift: !!(S.last_drift && S.last_drift.result),
           pen: !!(S.last_cut && S.last_cut.kind === "pen-test" && S.last_cut.status === "done"),
           cut: !!(S.last_cut && S.last_cut.kind === "cut" && S.last_cut.status === "done")}[s];
 }
@@ -657,13 +713,20 @@ $("btnPoke").onclick = async () => {
   api("/api/poke", {confirm: true});
 };
 $("btnSetMark").onclick = async () => { if (!S.next_mark) return; await api("/api/mark", {n: S.next_mark}); step = 10; renderJogSteps(); };
+function paperName(j) { return j.paper ? j.paper.label : "paper not set in the job"; }
 async function cutFlow(pen) {
-  const w = (S.job && S.job.seam_warnings) || [];
+  // the dialog names the job and the paper; the cut carries cut_key, so the
+  // server refuses it if another browser switched the job meanwhile
+  const key = S.cut_key, j = S.job;
+  if (!S.registered) { showError(j.vinyl ? "Load the job first." : "Register first: set the marks in the Registration step."); return; }
+  const w = (j && j.seam_warnings) || [];
   const mw = (S.metrics && S.metrics.warnings) || [];
-  let html = pen ? "<p>Pen in the holder, panel force low, paper loaded?</p>" : (S.job.vinyl ? "<p>Blade in, vinyl loaded, origin set, depth for a kiss cut?</p>" : "<p>Blade in, sheet loaded, nothing touched since the marks were set?</p>");
+  let html = `<div class="confirmjob">${pen ? "Draw" : "Cut"} <b>${esc(j.name)}</b><br>on <b>${esc(paperName(j))}</b></div>`;
+  html += pen ? "<p>Pen in the holder, panel force low, paper loaded?</p>" : (j.vinyl ? "<p>Blade in, vinyl loaded, origin set, depth for a kiss cut?</p>" : "<p>Blade in, sheet loaded, nothing touched since the marks were set?</p>");
   if (w.length || mw.length) html += "<p><b>Warnings:</b></p><ul>" + [...w.map(x => x.message), ...mw].map(m => `<li>${esc(m)}</li>`).join("") + "</ul>";
-  const ok = await confirmDlg(pen ? "Pen test" : "Cut", html, (w.length || mw.length) ? (pen ? "Draw anyway" : "Cut anyway") : (pen ? "Draw" : "Cut"));
-  if (ok) api("/api/cut", {confirm: true, pen_test: pen});
+  const verb = pen ? "Draw" : "Cut";
+  const ok = await confirmDlg(pen ? "Pen test" : "Cut", html, (w.length || mw.length) ? `${verb} anyway` : `${verb} “${j.name}”`);
+  if (ok) api("/api/cut", {confirm: true, pen_test: pen, expect: key});
 }
 $("btnCut").onclick = () => cutFlow(false);
 $("btnPen").onclick = () => cutFlow(true);
@@ -762,6 +825,25 @@ function metricsHtml(m, res) {
     <tr><td>Skew</td><td>${fmt(m.skew_deg, 2)}°</td><td>Rotation</td><td>${fmt(m.rotation_deg, 2)}°</td></tr>
     <tr><td>Mirrored</td><td>${m.mirrored ? "yes" : "no"}</td><td>expected</td><td>${m.expected_det_sign == null ? "–" : (m.expected_det_sign < 0 ? "yes" : "no")}</td></tr>`;
 }
+function renderBanner(c, connected) {
+  const b = $("cutterBanner");
+  if (connected && c.backend !== "sim") { b.style.display = "none"; return; }
+  b.className = connected ? "sim" : "";
+  b.innerHTML = connected ? `Simulated cutter <span class="small">· nothing real moves</span>`
+    : S.usb_present === false ? `Cutter not connected <span class="small">· USB device not found: check the cable and that the cutter is on.</span>`
+    : `Cutter not connected <span class="small">· ${S.usb_present ? "plugged in: tap Connect in the job's Connect step." : "connect it in the job's Connect step."}</span>`;
+  b.style.display = "block";
+}
+function renderStopbar(busy) {
+  // always on screen while the cutter moves, whatever the view
+  $("stopbar").style.display = busy ? "flex" : "none";
+  document.body.classList.toggle("busy", busy);
+  if (!busy) return;
+  const pr = S.progress, j = S.job;
+  $("stopWhat").textContent = `${{cut: "Cutting", "pen-test": "Pen test", drift: "Drift test"}[S.busy] || S.busy}${j ? ": " + j.name : ""}`;
+  $("stopProg").textContent = `${pr[0]} / ${pr[1]} commands`;
+  $("prog").style.width = pr[1] ? (100 * pr[0] / pr[1]) + "%" : "0";
+}
 function render() {
   if (!S) return;
   const j = S.job;
@@ -770,6 +852,8 @@ function render() {
   $("navFlow").style.display = j ? "" : "none";
   $("conn").textContent = connected ? (c.backend === "sim" ? "simulated cutter" : "cutter connected") : "not connected";
   $("conn").className = "pill" + (connected ? " on" : "");
+  renderBanner(c, connected);
+  renderStopbar(busy);
   if (j && S.geometry_key !== geomKey) { loadJob(true); return; }
   if (view === "project" && project) {
     $("pTrueText").innerHTML = trueSizeHtml(S.true_size);
@@ -810,11 +894,7 @@ function render() {
   if (S.head_on_page) pos += `<br>${j.vinyl ? "from the origin" : "on the page"}: ${fmt(S.head_on_page[0], 1)}, ${fmt(S.head_on_page[1], 1)} mm`;
   $("pos").innerHTML = pos;
 
-  // busy bar
   const pr = S.progress;
-  $("busybar").style.display = busy ? "flex" : "none";
-  $("busyText").textContent = busy ? `${S.busy}: ${pr[0]} / ${pr[1]}` : "";
-  $("prog").style.width = pr[1] ? (100 * pr[0] / pr[1]) + "%" : "0";
 
   // load
   const paper = j.paper;
@@ -904,8 +984,10 @@ function render() {
   $("metrics").innerHTML = metricsHtml(m, res);
   $("metrics2").innerHTML = metricsHtml(m, res);
   $("metricMsgs").innerHTML = m ? [...m.refusals.map(x => `<div class=bad>✖ ${esc(x)}</div>`), ...m.warnings.map(x => `<div class=warn>⚠ ${esc(x)}</div>`), ...((j.seam_warnings || []).map(x => `<div class=warn>⚠ ${esc(x.message)}</div>`))].join("") : "";
-  const canCut = connected && !busy && S.transform && m && !m.refusals.length;
+  const canCut = connected && !busy && S.registered && S.transform && m && !m.refusals.length;
   $("btnCut").disabled = !canCut; $("btnPen").disabled = !canCut;
+  $("cutWhy").innerHTML = canCut || busy ? "" : `<div class="note">${!connected ? "Connect the cutter first (step 2)." : !S.registered ? "Register first: set the marks in the Registration step." : "The registration is refused: see the numbers below."}</div>`;
+  $("cutWhat").innerHTML = `<div class="confirmjob">Job <b>${esc(j.name)}</b> · paper <b>${esc(paperName(j))}</b></div>`;
   $("btnCorner").disabled = $("btnCorner2").disabled = !connected || busy || !S.transform;
   $("btnStop").disabled = !busy;
   $("btnReload").disabled = busy;
@@ -924,7 +1006,17 @@ function render() {
   if (S.job) await loadJob(true);
   if (!location.hash && S.job) location.hash = S.job.vinyl ? "#/vinyl" : "#/flow";
   route();
-  setInterval(async () => { S = await (await fetch("/api/state")).json(); render(); }, 700);
+  let lost = false;
+  setInterval(async () => {
+    try {
+      S = await (await fetch("/api/state")).json();
+      if (lost) { lost = false; showError(null); }
+      render();
+    } catch (e) {
+      // phone off the tailnet, laptop asleep, or the service stopped
+      if (!lost) { lost = true; showError("Lost the connection to vevor-pnc. Retrying… (a running cut keeps going: stop it from the laptop's page or at the cutter)"); }
+    }
+  }, 700);
 })();
 </script>
 </body>

@@ -11,7 +11,7 @@ from pathlib import Path
 import re
 
 from . import affine, config as cfgmod, hpgl, library, papers, svgjob, toolpath
-from .usbcutter import CutterError, SimulatedCutter, UsbCutter
+from .usbcutter import CutterError, SimulatedCutter, UsbCutter, device_present
 
 NEAR_STOP_MM = 2.0
 CORNER_INSET_MM = 2.0
@@ -38,10 +38,13 @@ def find_pdf(svg_path):
 
 class Session:
     def __init__(self, cfg, svg_path=None, pdf_path=None, marks_override=None, state_dir=None,
-                 usb_factory=None, log=True, vinyl=False):
+                 usb_factory=None, log=True, vinyl=False, presence=None):
         """svg_path: a cut SVG, a job folder, or None (start at the library).
         vinyl: cut the SVG at true size, with no marks (also when job.json
-        says "paper": "vinyl")."""
+        says "paper": "vinyl").  presence: () -> True/False/None, is the
+        cutter's USB device plugged in (default: usbcutter.device_present,
+        which only reads sysfs)."""
+        self.presence = presence or device_present
         self.cfg = cfg
         self.svg_path = None
         self.pdf_path = pdf_path
@@ -60,6 +63,10 @@ class Session:
         self.cutter = None
         self.position = (0, 0)       # tracked, units; survives reconnects
         self.marks_units = [None, None, None]
+        # marks the user set with Set mark in this process, since this job was
+        # loaded: a cut needs every required mark in here (safety rule: no cut
+        # without a registration done in the same session)
+        self.registered_marks = set()
         self.mode = None             # "quick" (marks 1+4) or "full" (all marks)
         self.residual_limit = float(cfg.get("residual_limit_mm", 0.5))
         self.last_drift = None
@@ -156,6 +163,7 @@ class Session:
             self.job_id = job_id
             self.marks_override = None
             self.marks_units = []
+            self.registered_marks = set()
             self.mode = None
             self.last_drift = None
             self.calibration_note = None
@@ -205,6 +213,7 @@ class Session:
             n = len(self.job.marks) if self.job else 3
             if len(self.marks_units) != n:
                 self.marks_units = [None] * n
+                self.registered_marks = set()
             if self.job and n == 3:
                 self.mode = "full"          # old 3-mark sheets: full only
             elif self.mode == "quick" and n != 4:
@@ -365,6 +374,7 @@ class Session:
                 raise SessionError(f"quick mode uses marks 1 and 4; mark {n} is only a check "
                                    "(Go to mark {n}). Switch to Full to set it.".replace("{n}", str(n)))
             self.marks_units[n - 1] = self.position
+            self.registered_marks.add(n)
             self.calibration_note = None
             self._log("mark", n=n, units=self.position, mode=self.mode,
                       page_mm=self.job.marks[n - 1] if self.job else None)
@@ -525,6 +535,7 @@ class Session:
         with self.lock:
             self._mark_ok(n)
             self.marks_units[n - 1] = None
+            self.registered_marks.discard(n)
             self.calibration_note = None
             self._log("clear-mark", n=n)
 
@@ -711,12 +722,36 @@ class Session:
         park = (0, 0) if self.cfg.get("park_after_cut", "origin") == "origin" else None
         return hpgl.emit_lines(units, park=park)
 
-    def cut(self, confirm=False, pen_test=False, wait=False):
+    def registration_complete(self):
+        """True when every mark the mode needs was set with Set mark in this
+        session, since this job was loaded (a restored position or a saved
+        calibration never counts).  Vinyl jobs have no registration step: they
+        cut from the origin at true size."""
+        if not self.job:
+            return False
+        if self.vinyl:
+            return True
+        req = self.required_marks()
+        return bool(req) and set(req) <= self.registered_marks and self.transform() is not None
+
+    def cut_key(self):
+        """What the confirm dialog named: the job and its paper.  The page
+        sends it back with the cut, and a cut for anything else is refused
+        (another browser may have loaded another job meanwhile)."""
+        if not self.job:
+            return None
+        return f"{self.job_id or self.svg_path}|{self.paper or ''}"
+
+    def cut(self, confirm=False, pen_test=False, wait=False, expect=None):
         with self.lock:
             self._require_cutter()
             self._require_idle()
             if not confirm:
                 raise SessionError("cut needs confirm")
+            if expect is not None and expect != self.cut_key():
+                raise SessionError("the job or paper changed since you confirmed: check the job and press Cut again")
+            if not self.registration_complete():
+                raise SessionError("register first: set the marks in this session (Registration step) before cutting")
             lines = self.plan(pen_test)
             kind = "pen-test" if pen_test else "cut"
             self._log("cut-start", kind=kind, lines=len(lines),
@@ -892,6 +927,9 @@ class Session:
             "last_drift": self.last_drift,
             "orientation_confirmed": self.orientation_confirmed,
             "poke_confirmed": self.poke_confirmed,
+            "registered": self.registration_complete(),
+            "cut_key": self.cut_key(),
+            "usb_present": self.presence(),
             "busy": self.busy,
             "progress": self.progress,
             "last_cut": self.last_cut,

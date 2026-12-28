@@ -1,13 +1,16 @@
 """Local web page for vevor-pnc: ThreadingHTTPServer on 127.0.0.1.
 
-POSTs must be application/json and the Host header must be localhost, so
-another web site open in the browser cannot drive the cutter or the printer.
+POSTs must be application/json and the Host header must be localhost (or a
+name given with --allow-host, the tailnet name for the phone), and a POST's
+Origin must be one of those too, so another web site open in the browser
+cannot drive the cutter or the printer.
 """
 
 import json
 import re
 import sys
 import threading
+import urllib.parse
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -56,8 +59,26 @@ class Printer:
         return library.open_folder(folder, self.spawner)
 
 
-def make_handler(sess, printer):
+LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1")
+
+
+def host_allowed(host, extra=()):
+    """host: a Host header or URL netloc (name[:port], [v6]:port).  True for
+    localhost and for the names in extra (case ignored)."""
+    if not host:
+        return False
+    try:
+        name = urllib.parse.urlsplit("//" + host).hostname
+    except ValueError:
+        return False
+    if not name:
+        return False
+    return name.lower() in LOCAL_HOSTS or name.lower() in {h.lower() for h in extra}
+
+
+def make_handler(sess, printer, allowed_hosts=()):
     page_cache = {}
+    allowed = tuple(h.strip().lower() for h in allowed_hosts if h and h.strip())
 
     def folder_for(b):
         """{"id": library folder name} or {"current": true} -> job folder."""
@@ -95,9 +116,17 @@ def make_handler(sess, printer):
         def log_message(self, fmt, *args):   # quiet
             pass
 
-        def _host_ok(self):
-            host = (self.headers.get("Host") or "").rsplit(":", 1)[0]
-            return host in ("127.0.0.1", "localhost", "[::1]")
+        def _host_ok(self, post=False):
+            """The Host header must name this machine (localhost) or one of
+            the --allow-host names (the tailnet name: `tailscale serve`
+            proxies the phone's requests to 127.0.0.1 with that Host).  A POST
+            with an Origin header must come from one of those names too."""
+            if not host_allowed(self.headers.get("Host"), allowed):
+                return False
+            origin = self.headers.get("Origin")
+            if post and origin:
+                return host_allowed(urllib.parse.urlparse(origin).netloc, allowed)
+            return True
 
         def _send(self, code, body, ctype="application/json"):
             if isinstance(body, (dict, list)) or body is None:
@@ -175,7 +204,7 @@ def make_handler(sess, printer):
             return self._send(404, {"error": "not found"})
 
         def do_POST(self):
-            if not self._host_ok():
+            if not self._host_ok(post=True):
                 return self._send(403, {"error": "bad host"})
             if not (self.headers.get("Content-Type") or "").startswith("application/json"):
                 return self._send(415, {"error": "send application/json"})
@@ -220,7 +249,8 @@ def make_handler(sess, printer):
         "/api/mark": lambda b: sess.set_mark(n(b)),
         "/api/clear-mark": lambda b: sess.clear_mark(n(b)),
         "/api/poke": lambda b: sess.poke(bool(b.get("confirm"))),
-        "/api/cut": lambda b: sess.cut(bool(b.get("confirm")), bool(b.get("pen_test"))),
+        "/api/cut": lambda b: sess.cut(bool(b.get("confirm")), bool(b.get("pen_test")),
+                                       expect=b.get("expect")),
         "/api/drift": lambda b: sess.drift_test(int(b.get("passes", sess.cfg.get("drift_passes", 5))),
                                                 bool(b.get("pen_cross")), bool(b.get("confirm"))),
         "/api/drift-result": lambda b: sess.drift_result(b["result"], b.get("note", "")),
@@ -246,15 +276,20 @@ def make_handler(sess, printer):
     return Handler
 
 
-def make_server(sess, port, host="127.0.0.1", printer=None):
+def make_server(sess, port, host="127.0.0.1", printer=None, allowed_hosts=()):
+    """Always 127.0.0.1 in use: the phone reaches it only through
+    `tailscale serve` (tailnet only), never directly."""
     printer = printer or Printer(sess.cfg)
-    return ThreadingHTTPServer((host, port), make_handler(sess, printer))
+    return ThreadingHTTPServer((host, port), make_handler(sess, printer, allowed_hosts))
 
 
-def serve(sess, port, open_browser=True, print_dry_run=False):
-    httpd = make_server(sess, port, printer=Printer(sess.cfg, dry_run=print_dry_run))
+def serve(sess, port, open_browser=True, print_dry_run=False, allowed_hosts=()):
+    httpd = make_server(sess, port, printer=Printer(sess.cfg, dry_run=print_dry_run),
+                        allowed_hosts=allowed_hosts)
     url = f"http://127.0.0.1:{httpd.server_address[1]}/"
     print(f"vevor-pnc: open {url}", flush=True)
+    for h in allowed_hosts:
+        print(f"also answers as {h} (through tailscale serve)", flush=True)
     print(f"job library: {library.jobs_dir()}", flush=True)
     print("Ctrl+C to quit.", flush=True)
     if open_browser:

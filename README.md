@@ -5,7 +5,8 @@ Software for driving a VEVOR SK720T USB vinyl cutter from Linux. The cutter has 
 - **Print and cut** (`vevor-pnc`): register a printed sheet by hand and cut it.
 - **Sticker sheets** (`vevor-stickers`): turn images into print-and-cut job folders.
 - **Crafts** (`vevor-crafts`): pop-up cards, flexagons and ornaments as print-and-cut jobs.
-- **Inkcut route** (older): a native USB HPGL sender plus patches that add a `VEVOR USB` transport and a calibration wizard to Inkcut.
+- **Phone**: the same page on your phone over your tailnet (`scripts/install-pnc-phone.sh`).
+- **Inkcut route** (older, legacy): a native USB HPGL sender plus patches that add a `VEVOR USB` transport and a calibration wizard to Inkcut. The Quick Start below sets this route up; for print and cut, `scripts/install-pnc.sh` is enough (see "Print and cut stickers").
 
 The code currently hard-codes the tested cutter USB ID:
 
@@ -319,7 +320,9 @@ jobs.
 
 ## Tests
 
-Unit tests for the pure calibration code (no Qt, no Inkcut, no cutter):
+Unit tests for the calibration code, vevor-pnc, stickers and crafts (no Qt,
+no Inkcut, no cutter: pnc tests use the simulated cutter and a fake `usb`
+module):
 
 ```bash
 python3 -m unittest discover -s tests -v
@@ -452,6 +455,49 @@ position back, so a panel move puts it wrong.
 
 ![step 1, load](docs/img/pnc-v3/03-flow-1-load.png)
 ![step 4, registration](docs/img/pnc-v3/06-flow-4-register.png)
+
+Safety rules (the server enforces them, not only the page):
+
+- **No cut without a registration in this session.** Cut and Pen test stay
+  off until every mark the mode needs was set with **Set mark** since the job
+  was loaded. A saved calibration, a resumed head position or a restart never
+  counts; loading another job or clearing a mark undoes it. Vinyl jobs have no
+  marks, so this step does not apply to them.
+- **The confirm names the job and the paper** ("Cut *Jar labels 1* on *Label
+  sheet*"), and the cut carries that name: if another browser loaded a
+  different job meanwhile, the server refuses it.
+- **Stop is always on screen while the cutter moves**: a bar fixed at the
+  bottom of every view, with the job name and the progress.
+- A banner says **Cutter not connected** when the USB device is missing (read
+  from sysfs; nothing is opened) or not connected yet.
+
+### From your phone (tailnet only)
+
+The phone is a remote screen and controller: you still stand at the cutter
+to load the sheet and watch the blade. The page fits a 390 px screen (library
+cards in one column, the step panel above the preview, big jog buttons).
+
+Install once (no sudo; needs Tailscale on the laptop and the phone):
+
+```bash
+./scripts/install-pnc-phone.sh --dry-run   # shows what it will do
+./scripts/install-pnc-phone.sh
+```
+
+It writes the systemd user unit `vevor-pnc.service` (started at login:
+`vevor-pnc serve --no-open --port 3170 --allow-host <tailnet name>`, listening
+on 127.0.0.1 only) and runs `tailscale serve --bg --https=8460
+http://127.0.0.1:3170`. Then open `https://<laptop>.<tailnet>.ts.net:8460` on
+the phone. Tailscale serve shares it on the tailnet only (not funnel), and the
+server answers only requests that name localhost or that tailnet name.
+`--port` and `--https-port` pick other ports; the script refuses a tailscale
+port already shared to something else. `--uninstall` removes the unit and the
+share. Logs: `journalctl --user -u vevor-pnc -f`.
+
+Run either the service or a `vevor-pnc serve` by hand when cutting, not both:
+only one of them can hold the cutter's USB connection.
+
+<img src="docs/img/pnc-phone/01-library-390.png" width="240" alt="library on a phone"> <img src="docs/img/pnc-phone/02-job-390.png" width="240" alt="job page on a phone"> <img src="docs/img/pnc-phone/06-cut-confirm-390.png" width="240" alt="cut confirm naming the job and paper"> <img src="docs/img/pnc-phone/07-cutting-stop-bar-library-390.png" width="240" alt="stop bar while cutting">
 
 ### Vinyl: any SVG at true size
 
@@ -694,7 +740,7 @@ vevor-cut/src/
   C source for the native USB HPGL sender
 
 screenshots/
-  images used by this README
+  Inkcut screenshots used by this README (pnc, stickers and crafts images are in docs/img/)
 
 inkcut-patches/
   source modules copied into the local Inkcut installation
@@ -758,9 +804,12 @@ Open an issue with:
 
 ## Status
 
-This is an experimental project for one tested USB cutter model. The direct
-USB sender, local Inkcut transport patch, and calibration wizard are usable,
-but packaging and broader cutter support remain limited.
+This is an experimental project for one tested USB cutter model. Print and
+cut (`vevor-pnc`, with the sticker, jar-label and craft makers) is the main
+route, also from a phone over the tailnet. The direct USB sender, the Inkcut
+transport patch and its calibration wizard are the older route: they still
+work but get no new features. Packaging and broader cutter support remain
+limited.
 
 ## License
 

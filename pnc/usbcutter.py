@@ -36,6 +36,32 @@ UDEV_HINT = (
 _CMD_RE = re.compile(r"(PU|PD|PA)\s*([-+\d,.\s]*)")
 
 
+SYSFS_USB = "/sys/bus/usb/devices"
+
+
+def device_present(vid=VID, pid=PID, sysfs=None):
+    """True when a device with this USB id is plugged in, from the sysfs
+    idVendor/idProduct files only: nothing is opened or claimed, so it is safe
+    to call while another program holds the cutter.  None when sysfs cannot be
+    read (not Linux, or a sandbox without /sys).  $VEVOR_PNC_SYSFS overrides
+    the folder (tests point it at a fake tree)."""
+    root = sysfs or os.environ.get("VEVOR_PNC_SYSFS") or SYSFS_USB
+    try:
+        names = os.listdir(root)
+    except OSError:
+        return None
+    want = (f"{vid:04x}", f"{pid:04x}")
+    for name in names:
+        d = os.path.join(root, name)
+        try:
+            with open(os.path.join(d, "idVendor")) as fv, open(os.path.join(d, "idProduct")) as fp:
+                if (fv.read().strip().lower(), fp.read().strip().lower()) == want:
+                    return True
+        except OSError:
+            continue
+    return False
+
+
 class CutterError(RuntimeError):
     pass
 
