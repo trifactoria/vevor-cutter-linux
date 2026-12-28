@@ -270,20 +270,29 @@ def make_jobs(items, name="Jar labels", slug="jar-labels", jobs_dir=None, date=N
     return folders
 
 
+def all_styles():
+    """Every label style id -> what it is: the plain ones here and the shaped ones (artlabels)."""
+    from . import artlabels
+    return {**STYLES, **{k: v.desc for k, v in artlabels.STYLES.items()}}
+
+
 def make_project(items, styles, name="Jar labels", slug="jar-labels", jobs_dir=None, date=None,
                  font=None, overwrite=False, blank_preview=False, log=print):
     """One project folder, one page per style (and per sheet, when the labels
     need more than one): every page a full letter sheet of the labels in that
-    style.  Pick the page you like in the page, print it, cut it."""
+    style.  Pick the page you like in the page, print it, cut it.  Style "art"
+    stands for all the shaped styles of artlabels."""
     import datetime
     import shutil
+    from . import artlabels
     from . import job as J
-    styles = list(styles)
+    known = all_styles()
+    styles = [x for st in styles for x in (list(artlabels.STYLES) if st == "art" else [st])]
     if not styles or len(set(styles)) != len(styles):
         raise ValueError("give each style once")
     for st in styles:
-        if st not in STYLES:
-            raise ValueError(f"unknown label style {st!r} (use {', '.join(STYLES)})")
+        if st not in known:
+            raise ValueError(f"unknown label style {st!r} (use {', '.join(known)}, or art)")
     folder = J.jobs_dir(jobs_dir) / f"{date or datetime.date.today().isoformat()}-{slug}"
     if folder.exists():
         if not overwrite:
@@ -291,11 +300,16 @@ def make_project(items, styles, name="Jar labels", slug="jar-labels", jobs_dir=N
         shutil.rmtree(folder)
     pages = []
     for st in styles:
-        sheets = grid_pages(build(items, font=font, style=st))
-        for n, placed in enumerate(sheets):
-            pid = st if len(sheets) == 1 else f"{st}-{n + 1}"
-            title = st.capitalize() if len(sheets) == 1 else f"{st.capitalize()} {n + 1}/{len(sheets)}"
-            pages.append((pid, title, placed, f"{STYLES[st]}; {len(placed)} labels on this sheet"))
+        if st in artlabels.STYLES:
+            sheets_ = artlabels.sheets(items, st, font)
+            label = artlabels.STYLES[st].title
+        else:
+            sheets_ = grid_pages(build(items, font=font, style=st))
+            label = st.capitalize()
+        for n, placed in enumerate(sheets_):
+            pid = st if len(sheets_) == 1 else f"{st}-{n + 1}"
+            title = label if len(sheets_) == 1 else f"{label} {n + 1}/{len(sheets_)}"
+            pages.append((pid, title, placed, f"{known[st]}; {len(placed)} labels on this sheet"))
     job = J.write_project(folder, name, pages, created=datetime.datetime.now().replace(microsecond=0),
                           description=f"{name.lower()}, {len(items)} designs in {len(styles)} styles",
                           blank_preview=blank_preview, steps=JAR_STEPS)

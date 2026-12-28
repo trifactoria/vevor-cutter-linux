@@ -32,11 +32,12 @@ def main(argv=None):
     s.add_argument("--blank-preview", action="store_true", help="preview.png over a white page, without the art")
 
     j = sub.add_parser("jars", help="jar labels (3.25 x 1.75 in, rounded) from NAME:KIND items")
-    j.add_argument("items", nargs="+", help="'Black Beans:bean' (kinds: see stickers/jarlabels.py; default grain)")
+    j.add_argument("items", nargs="*", help="'Black Beans:bean' (kinds: see stickers/jarlabels.py; default grain); none with --styles: the ten pantry names")
     j.add_argument("--name", default="Jar labels")
     j.add_argument("--slug", default="jar-labels")
-    j.add_argument("--styles", help="comma-separated label styles (classic, pill, chamfer): one project "
-                   "with one page per style (and per sheet), instead of one job per sheet")
+    j.add_argument("--styles", help="comma-separated label styles (classic, pill, chamfer, or the shaped ones in "
+                   "stickers/artlabels.py; 'art' = all ten shaped styles): one project with one page per "
+                   "style (and per sheet), instead of one job per sheet")
     j.add_argument("--font", help="TTF file for the label names (default DejaVu Sans Bold)")
     j.add_argument("--jobs-dir")
     j.add_argument("--date")
@@ -70,6 +71,11 @@ def main(argv=None):
             return 0
         if a.cmd == "jars":
             from . import jarlabels
+            if not a.items:
+                if not a.styles:
+                    raise ValueError("give label items (or --styles, for the ten pantry names)")
+                from .artlabels import DEFAULT_ITEMS
+                a.items = DEFAULT_ITEMS
             if a.styles:
                 jarlabels.make_project(a.items, [x.strip() for x in a.styles.split(",") if x.strip()],
                                        a.name, a.slug, a.jobs_dir, a.date, a.font, a.overwrite,
