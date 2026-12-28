@@ -1,7 +1,7 @@
 """vevor-pnc command line.
 
     vevor-pnc serve [JOB] [--pdf PRINT.pdf] [--marks ...] [--sim] [--port N] [--no-open]
-                    [--jobs DIR] [--print-dry-run] [--vinyl]
+                    [--jobs DIR] [--print-dry-run] [--vinyl] [--allow-host NAME]
         JOB: a job folder (job.json, cut.svg, print.pdf) or a cut SVG.
         No JOB: the page opens on the job library (~/Stickers/jobs).
         --vinyl: JOB is any SVG, cut at true size with no marks.
@@ -154,7 +154,8 @@ def cmd_serve(args, cfg):
         print(f"warning: {sess.job_error}", file=sys.stderr)
     if args.sim:
         sess.connect("sim")
-    return server.serve(sess, cfg["port"], open_browser=not args.no_open, print_dry_run=args.print_dry_run)
+    return server.serve(sess, cfg["port"], open_browser=not args.no_open, print_dry_run=args.print_dry_run,
+                        allowed_hosts=args.allow_host or ())
 
 
 def main(argv=None):
@@ -180,6 +181,9 @@ def main(argv=None):
                    help="Print shows the lp command instead of running it")
     p.add_argument("--vinyl", action="store_true",
                    help="JOB is any SVG: cut it at true size from the origin (no print, no marks)")
+    p.add_argument("--allow-host", action="append", metavar="NAME",
+                   help="also answer requests that name this host (repeatable), e.g. the tailnet name "
+                        "that `tailscale serve` proxies from; the server still listens on 127.0.0.1 only")
 
     p = sub.add_parser("simulate", help="cut with no cutter: write job.hpgl, preview.png, report.json")
     job_args(p)

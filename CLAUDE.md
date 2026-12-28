@@ -7,6 +7,8 @@ optical eye, no contour-cut support) from Linux.
   endpoint 0x02 in 16-byte chunks. It wraps every file in a prelude
   (`PU0,0; IN; PA;`) and a trailer (`PU0,0;`), so each call starts and ends
   at the origin. OUT only: it never reads from the device.
+- The Inkcut route (`vevor-cut`, the Inkcut patches, the wizard) is legacy:
+  it still works, new work goes into `pnc/`.
 - `inkcut-patches/device/`: modules copied into a pip-installed Inkcut 2.1.7
   by `scripts/patch-inkcut-calibration.sh` (three-cut calibration wizard).
   `scripts/patch-inkcut-vevor-transport.sh` adds the `VEVOR USB` transport,
@@ -38,6 +40,22 @@ optical eye, no contour-cut support) from Linux.
   Config `~/.config/vevor-pnc/config.json`, logs
   `~/.local/state/vevor-pnc/` (`VEVOR_PNC_CONFIG_DIR`/`VEVOR_PNC_STATE_DIR`
   override them, as the tests do).
+- Phone access: `scripts/install-pnc-phone.sh` writes the systemd user unit
+  `vevor-pnc.service` (`serve --no-open --port 3170 --allow-host <tailnet
+  name>`, 127.0.0.1 only) and runs `tailscale serve --bg --https=8460
+  http://127.0.0.1:3170` (tailnet only, never funnel). `server` answers only
+  localhost and `--allow-host` names (Host header, and Origin on POSTs).
+- Cut safety (server-side, tested in `tests/test_pnc_phone.py`): `Session.cut`
+  needs `registration_complete()` (every required mark set with `set_mark`
+  since the job was loaded, tracked in `registered_marks`; vinyl exempt) and,
+  when the page sends `expect`, a matching `cut_key()` (job + paper). The page
+  has a fixed stop bar on every view while busy, and a "Cutter not connected"
+  banner from `usbcutter.device_present()` (sysfs only, never opens the
+  device; `$VEVOR_PNC_SYSFS` overrides). 390 px shots:
+  `scripts/pnc-phone-screenshots.py`.
+- `stickers/`: `vevor-stickers`, images to print-and-cut sticker job folders
+  (cutout, outlines, nesting) and `vevor-stickers jars` (pantry jar labels,
+  8 per sheet). The tests need numpy, Pillow and opencv and skip without them.
 - `crafts/`: `vevor-crafts`, paper crafts as print-and-cut jobs (see
   `crafts/README.md`). Images and texts come from the user's own config
   directory, never from the repo.
@@ -52,7 +70,7 @@ optical eye, no contour-cut support) from Linux.
   `libusb-1.0-0-dev`; it also copies the binary to `~/.local/bin`).
 - Inkcut venv: `./scripts/setup-inkcut.sh` then the two patch scripts
   (`./scripts/install.sh` does everything, including sudo steps).
-- Unit tests, pure Python, no Qt or Inkcut (calibration and pnc, ~3 s; pnc
+- Unit tests, pure Python, no Qt or Inkcut (calibration, pnc, stickers, crafts, ~25 s; pnc
   tests use `SimulatedCutter` and a fake `usb` module, never the device):
   `python3 -m unittest discover -s tests -v`
 - pnc demo job (made-up stickers): `scripts/generate-pnc-demo.py` writes
@@ -69,6 +87,8 @@ optical eye, no contour-cut support) from Linux.
 - Automated tests and tooling never talk to a real cutter or printer: use
   `--sim` / `SimulatedCutter`, `vevor-cut --dry-run`, and an injected print
   runner (`server.Printer(runner=...)`) or `serve --print-dry-run`.
+- Automated runs use `install-pnc-phone.sh --dry-run` only (with a fake
+  `tailscale` on PATH in tests): the real run changes systemd and tailscale.
 - Keep Inkcut settings (`~/.config/inkcut/`) out of tests: use a temporary
   `HOME` when starting Inkcut, as `check-inkcut-patch.sh` does.
 - PyQt5 is pinned to 5.15.11 in `setup-inkcut.sh`: 5.15.12 segfaults when
