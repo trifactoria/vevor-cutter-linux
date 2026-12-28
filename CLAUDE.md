@@ -40,6 +40,17 @@ optical eye, no contour-cut support) from Linux.
   Config `~/.config/vevor-pnc/config.json`, logs
   `~/.local/state/vevor-pnc/` (`VEVOR_PNC_CONFIG_DIR`/`VEVOR_PNC_STATE_DIR`
   override them, as the tests do).
+- Multi-page projects: a job folder may list `pages` in job.json (`id`,
+  `title`, `description`, `cut`, `print`, `print_page`, `preview`, `paper`,
+  `stickers`, `steps`, `marks_in`); a page's keys override the job's, files
+  are relative to the folder (`pages/<id>/cut.svg`), and a job without
+  `pages` is one page, unchanged. `library.resolve(path, page)`,
+  `Session.load(..., page=)`, `/api/load-job` and `/api/print` take the page;
+  `cut_key` gets a `|<page>` part; loading a page resets the registration.
+  Makers: `stickers.job.write_project` / `combine_jobs`,
+  `vevor-stickers jars --styles classic,pill,chamfer`,
+  `vevor-stickers combine JOB... --name N --slug S`. How-to:
+  `docs/multi-page-projects.md`.
 - Phone access: `scripts/install-pnc-phone.sh` writes the systemd user unit
   `vevor-pnc.service` (`serve --no-open --port 3170 --allow-host <tailnet
   name>`, 127.0.0.1 only) and runs `tailscale serve --bg --https=8460

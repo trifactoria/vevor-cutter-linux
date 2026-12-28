@@ -60,7 +60,7 @@ def solve_mode(job, picked, cfg, mode="full", cal=None):
 
 
 def run(job, cfg, out_dir, pdf=None, fake=None, picked=None, pen_test=False, seed=1, dpi=DPI,
-        mode="full", cal=None):
+        mode="full", cal=None, pdf_page_no=1):
     """Write job.hpgl, preview.png and report.json into out_dir.  Returns the report."""
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
@@ -138,7 +138,7 @@ def run(job, cfg, out_dir, pdf=None, fake=None, picked=None, pen_test=False, see
 
     # Preview.
     pv_warn = []
-    c = preview.page_canvas(job.width_mm, job.height_mm, dpi, pdf, pv_warn)
+    c = preview.page_canvas(job.width_mm, job.height_mm, dpi, pdf, pv_warn, pdf_page_no)
     warnings += pv_warn
     s = c.w / job.width_mm
 

@@ -46,14 +46,14 @@ class Printer:
             self._media = library.media_choices(self.name, self.runner)
         return self._media
 
-    def print_pdf(self, pdf, quality, media, copies):
+    def print_pdf(self, pdf, quality, media, copies, page=None):
         if self.dry_run:
-            cmd = library.print_command(pdf, self.name, quality, media, copies)
+            cmd = library.print_command(pdf, self.name, quality, media, copies, page)
             if media not in self.media():
                 raise library.LibraryError(f"media type {media!r} is not one of {', '.join(self.media())}")
             return {"job_id": None, "command": cmd, "output": "dry run: lp not run", "dry_run": True}
         return library.print_pdf(pdf, self.name, quality, media, copies, runner=self.runner,
-                                 allowed_media=self.media())
+                                 allowed_media=self.media(), page=page)
 
     def open_folder(self, folder):
         return library.open_folder(folder, self.spawner)
@@ -89,20 +89,21 @@ def make_handler(sess, printer, allowed_hosts=()):
         return library.job_folder(b.get("id"))
 
     def pdf_for(b):
+        """-> (pdf path, 1-based page of it to print: only the chosen page)."""
         if b.get("current"):
             if sess.pdf_path:
-                return sess.pdf_path
+                return sess.pdf_path, (sess.pdf_page if sess.page_id else None)
             raise SessionError("this job has no print PDF")
-        ref = library.resolve(folder_for(b))
+        ref = library.resolve(folder_for(b), b.get("page"))
         if not ref.pdf:
             raise SessionError(f"job {b.get('id')!r} has no print PDF")
-        return ref.pdf
+        return ref.pdf, (ref.pdf_page if ref.page else None)
 
     def do_print(b):
-        pdf = pdf_for(b)
+        pdf, page = pdf_for(b)
         res = printer.print_pdf(pdf, b.get("quality", "High"), b.get("media", library.DEFAULT_MEDIA),
-                                b.get("copies", 1))
-        sess._log("print", pdf=pdf, command=res["command"], job_id=res["job_id"],
+                                b.get("copies", 1), page=page)
+        sess._log("print", pdf=pdf, page=page, command=res["command"], job_id=res["job_id"],
                   dry_run=res.get("dry_run", False))
         return {"print": res}
 
@@ -143,7 +144,8 @@ def make_handler(sess, printer, allowed_hosts=()):
         def do_GET(self):
             if not self._host_ok():
                 return self._send(403, {"error": "bad host"})
-            path = self.path.split("?")[0]
+            path, _, query = self.path.partition("?")
+            qs = urllib.parse.parse_qs(query)
             if path in ("/", "/index.html"):
                 return self._send(200, (STATIC / "index.html").read_bytes(), "text/html; charset=utf-8")
             if path == "/api/state":
@@ -183,7 +185,7 @@ def make_handler(sess, printer, allowed_hosts=()):
             m = PREVIEW_RE.match(path)
             if m:
                 try:
-                    ref = library.resolve(library.job_folder(m.group(1)))
+                    ref = library.resolve(library.job_folder(m.group(1)), (qs.get("page") or [None])[0])
                 except library.LibraryError as e:
                     return self._send(404, {"error": str(e)})
                 if not ref.preview:
@@ -192,10 +194,10 @@ def make_handler(sess, printer, allowed_hosts=()):
             if path == "/api/page.png":
                 if not sess.pdf_path:
                     return self._send(404, {"error": "no PDF"})
-                key = sess.pdf_path
+                key = f"{sess.pdf_path}#{sess.pdf_page}"
                 if key not in page_cache:
                     try:
-                        page_cache[key] = preview.pdf_page(sess.pdf_path, 100, "png")
+                        page_cache[key] = preview.pdf_page(sess.pdf_path, 100, "png", sess.pdf_page)
                     except (RuntimeError, OSError) as e:
                         return self._send(500, {"error": str(e)})
                 if page_cache[key] is None:
@@ -256,7 +258,8 @@ def make_handler(sess, printer, allowed_hosts=()):
         "/api/drift-result": lambda b: sess.drift_result(b["result"], b.get("note", "")),
         "/api/stop": lambda b: sess.stop(),
         "/api/reload": lambda b: sess.reload(),
-        "/api/load-job": lambda b: sess.load(str(library.job_folder(b["id"])), job_id=b["id"]),
+        "/api/load-job": lambda b: sess.load(str(library.job_folder(b["id"])), job_id=b["id"],
+                                             page=b.get("page")),
         "/api/vinyl-open": lambda b: sess.load_upload(b.get("name"), b.get("svg")),
         "/api/vinyl": lambda b: sess.set_vinyl(
             scale=b.get("scale"), width_mm=b.get("width_mm"), offset_mm=b.get("offset_mm"),

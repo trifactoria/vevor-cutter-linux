@@ -50,6 +50,9 @@ class Session:
         self.pdf_path = pdf_path
         self.job_folder = None
         self.job_id = None
+        self.page_id = None
+        self.page_title = None
+        self.pdf_page = 1
         self.job_meta = {}
         self.paper = None
         self.vinyl = False
@@ -140,9 +143,13 @@ class Session:
         return {"scale": 1.0, "offset_mm": [float(off[0]), float(off[1])], "weed_box": False,
                 "weed_margin_mm": float(self.cfg.get("weed_margin_mm", 3)), "mirror": False}
 
-    def _set_paths(self, path, pdf_path=None, vinyl=False):
-        """A job folder or an SVG -> svg/pdf/folder (raises LibraryError)."""
-        ref = library.resolve(path)
+    def _set_paths(self, path, pdf_path=None, vinyl=False, page=None):
+        """A job folder or an SVG -> svg/pdf/folder (raises LibraryError).
+        page: which page of a multi-page job (default the first)."""
+        ref = library.resolve(path, page)
+        self.page_id = ref.page
+        self.page_title = ref.page_title
+        self.pdf_page = ref.pdf_page
         self.svg_path = ref.svg
         self.pdf_path = pdf_path or ref.pdf
         self.job_folder = ref.folder
@@ -152,12 +159,14 @@ class Session:
         if self.vinyl:
             self.pdf_path = None
 
-    def load(self, path, pdf_path=None, vinyl=False, job_id=None):
-        """Switch to another job (from the library).  Marks and mode reset."""
+    def load(self, path, pdf_path=None, vinyl=False, job_id=None, page=None):
+        """Switch to another job (from the library).  Marks and mode reset.
+        Loading another page of the same job resets them too: each page is
+        its own sheet."""
         with self.lock:
             self._require_idle()
             try:
-                self._set_paths(path, pdf_path, vinyl)
+                self._set_paths(path, pdf_path, vinyl, page)
             except library.LibraryError as e:
                 raise SessionError(str(e))
             self.job_id = job_id
@@ -218,7 +227,7 @@ class Session:
                 self.mode = "full"          # old 3-mark sheets: full only
             elif self.mode == "quick" and n != 4:
                 self.mode = None
-            self._log("job", svg=str(self.svg_path), pdf=self.pdf_path, folder=self.job_folder,
+            self._log("job", svg=str(self.svg_path), pdf=self.pdf_path, page=self.page_id, folder=self.job_folder,
                       error=self.job_error, marks=self.job.marks if self.job else None)
 
     # ------------------------------------------------------------ connect
@@ -740,7 +749,8 @@ class Session:
         (another browser may have loaded another job meanwhile)."""
         if not self.job:
             return None
-        return f"{self.job_id or self.svg_path}|{self.paper or ''}"
+        key = f"{self.job_id or self.svg_path}|{self.paper or ''}"
+        return key + f"|{self.page_id}" if self.page_id else key
 
     def cut(self, confirm=False, pen_test=False, wait=False, expect=None):
         with self.lock:
@@ -888,6 +898,9 @@ class Session:
                                                       else Path(self.svg_path).name),
                 "stickers": self.job_meta.get("stickers"),
                 "id": self.job_id,
+                "page": self.page_id,
+                "page_title": self.page_title,
+                "pdf_page": self.pdf_page,
                 "kind": self.job_meta.get("kind"),
                 "paper": papers.info(self.paper),
                 "vinyl": self.vinyl,
@@ -922,7 +935,7 @@ class Session:
             "true_size": self.cfg.get("true_size_calibration"),
             "true_size_note": self.true_size_note,
             "vinyl": self.vinyl_state(),
-            "geometry_key": f"{self.svg_path}|{sorted(self.vinyl_opts.items()) if self.vinyl else ''}",
+            "geometry_key": f"{self.svg_path}|{self.pdf_page}|{sorted(self.vinyl_opts.items()) if self.vinyl else ''}",
             "drift_marks": self.drift_marks() if t else None,
             "last_drift": self.last_drift,
             "orientation_confirmed": self.orientation_confirmed,

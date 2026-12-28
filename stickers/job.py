@@ -104,9 +104,9 @@ def cut_svg(paths_in):
     return "\n".join(out) + "\n"
 
 
-def write_job(folder, name, placed, notes="", created=None, blank_preview=False,
-              description=None, steps=None):
-    """Check and write one page as a job folder. Raises LayoutError if a hard check fails."""
+def write_page_files(folder, name, placed, blank_preview=False):
+    """Check one page and write print.pdf, cut.svg and preview.png into folder.
+    Raises LayoutError if a hard check fails.  Returns the paths (inches)."""
     paths = page_paths_in(placed)
     problems = L.check_paths(paths)
     if problems:
@@ -117,6 +117,14 @@ def write_job(folder, name, placed, notes="", created=None, blank_preview=False,
     page.save(folder / "print.pdf", "PDF", resolution=float(L.DPI))
     (folder / "cut.svg").write_text(cut_svg(paths))
     render_preview(None if blank_preview else page, paths).save(folder / "preview.png")
+    return paths
+
+
+def write_job(folder, name, placed, notes="", created=None, blank_preview=False,
+              description=None, steps=None):
+    """Check and write one page as a job folder. Raises LayoutError if a hard check fails."""
+    write_page_files(folder, name, placed, blank_preview)
+    folder = Path(folder)
     created = created or datetime.datetime.now().replace(microsecond=0)
     job = {"name": name, "created": created.isoformat(), "page": "letter",
            "labels": "2x-half-letter", "marks_in": [list(m) for m in L.MARKS_IN],
@@ -125,5 +133,65 @@ def write_job(folder, name, placed, notes="", created=None, blank_preview=False,
            "paper": "labels-2x-half-letter",
            "description": description or notes or f"Sticker sheet: {len(placed)} stickers on two half-letter labels.",
            "steps": list(steps or STICKER_STEPS)}
+    (folder / "job.json").write_text(json.dumps(job, indent=2) + "\n")
+    return job
+
+
+def page_entry(pid, title, files, stickers, description="", steps=None, paper="labels-2x-half-letter"):
+    """One `pages` item of job.json; files are relative to the project folder."""
+    return {"id": pid, "title": title, "description": description, "paper": paper,
+            "cut": f"{files}/cut.svg", "print": f"{files}/print.pdf", "preview": f"{files}/preview.png",
+            "stickers": stickers, "marks_in": [list(m) for m in L.MARKS_IN],
+            "steps": list(steps or STICKER_STEPS)}
+
+
+def write_project(folder, name, pages, description="", notes="", created=None, blank_preview=False,
+                  steps=None):
+    """Write a multi-page project: one letter sheet per page.
+
+    pages: [(page id, title, placed, description)].  Each page's files go in
+    <folder>/pages/<id>/ (print.pdf, cut.svg, preview.png); job.json lists
+    them under `pages`.  Every page passes the same hard checks as write_job.
+    A job.json without `pages` is one page; this is the multi-page form.
+    """
+    folder = Path(folder)
+    created = created or datetime.datetime.now().replace(microsecond=0)
+    entries = []
+    for pid, title, placed, desc in pages:
+        write_page_files(folder / "pages" / pid, f"{name} / {title}", placed, blank_preview)
+        entries.append(page_entry(pid, title, f"pages/{pid}", len(placed), desc, steps))
+    job = {"name": name, "created": created.isoformat(), "page": "letter",
+           "labels": "2x-half-letter", "paper": "labels-2x-half-letter", "notes": notes,
+           "description": description or f"{len(entries)} pages: pick one, print it, cut it.",
+           "steps": list(steps or STICKER_STEPS), "pages": entries}
+    (folder / "job.json").write_text(json.dumps(job, indent=2) + "\n")
+    return job
+
+
+def combine_jobs(folder, name, sources, description="", created=None, titles=None):
+    """Copy existing one-page job folders into one project, one page each.
+    The sources are left as they are.  Returns the new job.json."""
+    import shutil
+    folder = Path(folder)
+    created = created or datetime.datetime.now().replace(microsecond=0)
+    entries = []
+    for n, src in enumerate(sources):
+        src = Path(src)
+        meta = json.loads((src / "job.json").read_text())
+        if meta.get("pages"):
+            raise ValueError(f"{src}: already has pages")
+        pid = f"page-{n + 1}"
+        dest = folder / "pages" / pid
+        dest.mkdir(parents=True, exist_ok=True)
+        e = {k: v for k, v in meta.items() if k not in ("name", "created", "print", "cut", "preview")}
+        for key, default in (("print", "print.pdf"), ("cut", "cut.svg"), ("preview", "preview.png")):
+            f = src / (meta.get(key) or default)
+            if f.exists():
+                shutil.copy2(f, dest / f.name)
+                e[key] = f"pages/{pid}/{f.name}"
+        e.update(id=pid, title=(titles[n] if titles else meta.get("name") or src.name))
+        entries.append(e)
+    job = {"name": name, "created": created.isoformat(), "description": description or
+           f"{len(entries)} pages: pick one, print it, cut it.", "pages": entries}
     (folder / "job.json").write_text(json.dumps(job, indent=2) + "\n")
     return job
