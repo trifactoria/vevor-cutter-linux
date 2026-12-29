@@ -690,6 +690,50 @@ def _tleaf_paint(L):
     write_in_on(L, .12, .28, .9)
 
 
+# T3b. Upright leaf tag: portrait, stem and hole at the top, the name reads level ------------
+
+UP_W, UP_H = 1.8, 2.85
+UP_TOP = -UP_H / 2
+UP_STEM = .26                         # the stem knob above the blade
+UP_CANVAS = (2.4, 3.4)
+UP_HOLE_MM = 4.0
+
+
+def _tleafup_blade():
+    return leaf_pts(0, UP_TOP + UP_STEM, UP_H - UP_STEM, UP_W, 90, fat=.42, n=60)
+
+
+def _tleafup_shape(sh, name, kind, rnd):
+    sh.poly(_tleafup_blade())
+    sh.circle(0, UP_TOP + .2, .2)                                   # stem knob
+    sh.rrect(-.15, UP_TOP + .2, .15, UP_TOP + UP_STEM + .3, .04)      # joins knob and blade
+    sh.circle(0, UP_TOP + .2, UP_HOLE_MM / 2 / 25.4, v=0)           # 4 mm hole in the stem
+
+
+def _tleafup_paint(L):
+    a, b = accents(L.name)
+    paint(L, L.mask, SAGE, 2.0)
+    y0, ln = UP_TOP + UP_STEM, UP_H - UP_STEM
+    pw = math.log(.5) / math.log(.42)
+    for i in range(1, 9):                                    # side veins, angled toward the tip
+        t = .1 + i * .095
+        vy = y0 + t * ln
+        hw = UP_W / 2 * math.sin(math.pi * t ** pw) ** .9
+        for s in (-1, 1):
+            L.line([(0, vy), (s * hw * .84, vy + .24)], DARKSAGE, .5)
+    L.line([(0, UP_TOP + .45), (0, y0 + ln * .94)], DARKSAGE, .8)
+    L.clip_ink()
+    band_in(L, L.mask, 1.3, 1.9, PLUM)
+    cy = .08
+    pm = L.ellipse_mask(0, cy, .66, .7)
+    erase_ink(L, pm)
+    L.fill_bg(pm, CREAM)
+    L.fill_ink(L.ellipse_mask(0, cy, .63, .67) & ~L.ellipse_mask(0, cy, .615, .655), a)
+    finish_ink(L)
+    L.name_text(L.rect_mask(0, cy - .15, 1.0, .72), max_em_in=.42, strict=True)
+    write_in_on(L, 0, cy + .43, .8)
+
+
 # T4. Notched tag -------------------------------------------------------------------------
 
 NOTCH_Y = -.3
@@ -781,8 +825,10 @@ TAG_STYLES = {
                   TAG_CANVAS),
     "arch": Style("Nouveau arch tag", "arched top with whiplash curls, a slot left and right", _tarch_shape,
                   _tarch_paint, TAG_CANVAS),
-    "leaf": Style("Leaf tag", "leaf-shaped, a hole at the stem end for a twine loop", _tleaf_shape, _tleaf_paint,
-                  TAG_CANVAS),
+    "leafup": Style("Leaf (upright)", "portrait leaf (1.8 x 2.85 in), stem and a 4 mm hole at the top, the name "
+                    "level in the middle", _tleafup_shape, _tleafup_paint, UP_CANVAS),
+    "leaf": Style("Leaf (old, hangs sideways)", "landscape leaf, a hole at the stem end: the name runs sideways "
+                  "when it hangs; use Leaf (upright)", _tleaf_shape, _tleaf_paint, TAG_CANVAS),
     "notch": Style("Notched tag", "a notch in each side edge to wind the twine around", _tnotch_shape,
                    _tnotch_paint, TAG_CANVAS),
     "ornate": Style("Ornate tag", "scooped corners, flourishes, a slot left and right", _tornate_shape,
@@ -804,7 +850,8 @@ TAG_Y_IN = (0.45, 10.15)
 
 
 def arrange_tags(stickers):
-    """Two columns of five, one page per ten tags.  Returns pages of Placed."""
+    """Two columns of five (landscape tags) or four columns by three rows (portrait tags), one page
+    per ten tags.  Returns pages of Placed."""
     from .nest import Placed
     pages = []
     for i0 in range(0, len(stickers), 10):
@@ -812,6 +859,18 @@ def arrange_tags(stickers):
         w = max(s.width for s in chunk) / DPI
         h = max(s.height for s in chunk) / DPI
         ya, yb = TAG_Y_IN
+        if h > w:                                   # portrait tags: four columns, three rows (8 + 2)
+            gap, cols, rows = .1, 4, 3
+            pitch_y = h + gap
+            top = (ya + yb) / 2 - (rows * h + (rows - 1) * gap) / 2
+            for k, s in enumerate(chunk):
+                r, c = k // cols, k % cols
+                n_in_row = min(cols, len(chunk) - r * cols)
+                xc = TAG_X_MID + (c - (n_in_row - 1) / 2) * (w + gap)
+                yc = top + h / 2 + r * pitch_y
+                placed.append(Placed(s, int(round(xc * DPI - s.width / 2)), int(round(yc * DPI - s.height / 2))))
+            pages.append(placed)
+            continue
         rows = 5
         pitch = (yb - ya - h) / (rows - 1)
         for k, s in enumerate(chunk):
@@ -879,3 +938,42 @@ def make_project(kind, items=None, jobs_dir=None, date=None, slug=None, overwrit
                           description=desc, blank_preview=blank_preview, steps=steps, paper=paper)
     log(f"{folder}  ({len(job['pages'])} pages)")
     return folder
+
+
+def add_tag_pages(folder, style_ids, items=None, blank_preview=False, log=print):
+    """Add (or replace) hang-tag pages in an existing tags project folder.  Every other page, with
+    its files, is left untouched; new pages go before the old "leaf" page if the style is there,
+    else at the end.  Returns the job.json dict."""
+    import json
+    from pathlib import Path
+    from . import job as J
+    folder = Path(folder)
+    job = json.loads((folder / "job.json").read_text())
+    items = items or DEFAULT_ITEMS
+    paper = job.get("paper", "cardstock-65lb")
+    pages = job.setdefault("pages", [])
+    for sid in style_ids:
+        st = TAG_STYLES[sid]
+        stickers = [lab.sticker for lab in build(items, sid)]
+        sheets = arrange_tags(stickers)
+        for n, placed in enumerate(sheets):
+            pid = sid if len(sheets) == 1 else f"{sid}-{n + 1}"
+            title = st.title if len(sheets) == 1 else f"{st.title} {n + 1}/{len(sheets)}"
+            J.write_page_files(folder / "pages" / pid, f"{job['name']} / {title}", placed, blank_preview,
+                               seam=paper.startswith("labels"))
+            entry = J.page_entry(pid, title, f"pages/{pid}", len(placed), f"{st.desc}; {len(placed)} on this sheet",
+                                 job.get("steps"), paper)
+            ids = [p["id"] for p in pages]
+            if pid in ids:
+                pages[ids.index(pid)] = entry
+            elif "leaf" in ids and sid == "leafup":
+                pages.insert(ids.index("leaf"), entry)
+            else:
+                pages.append(entry)
+        for p in pages:                       # the old leaf page says what is wrong with it
+            if p["id"] == "leaf":
+                p["title"] = TAG_STYLES["leaf"].title
+                p["description"] = f"{TAG_STYLES['leaf'].desc}; {p['stickers']} on this sheet"
+    (folder / "job.json").write_text(json.dumps(job, indent=2) + "\n")
+    log(f"{folder}  ({len(job['pages'])} pages)")
+    return job
