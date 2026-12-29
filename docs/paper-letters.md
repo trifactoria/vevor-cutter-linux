@@ -150,6 +150,43 @@ Sheet 1 of each letter carries a small assembly picture at the bottom (below the
 5. Glue each rib in the box marked `R1`... on the wall (end tabs on the wall, long tabs on the face).
 6. Glue the back tabs, set the back face on top (printed side out) and press under books for an hour.
 
+### Assembly instructions per letter (`crafts/assembly.py`)
+
+`instructions.pdf` has the overview and the word, then 4 or 5 pages per letter (each letter also as
+`instructions-<page tag>.pdf`, listed in job.json `letter_instructions`):
+
+1. **The pieces**: every piece drawn as its guide side looks (the back of the printed sheet, held so its
+   name reads upright: mirrored against the sheet front, folds in their back-side style), with the name
+   printed on it (`L-F`, `L-W2`, `L-R1` ...), one line on what it is, and a checklist (piece, what,
+   sheet, paper, size, how many, a done box). The scale and the length of the longest piece check the
+   print at 100 %.
+2. **Where it goes**: the face as it lies on the table (front face pattern side DOWN, so the letter
+   reads mirrored), the numbered points (the numbers on the backs of the faces and the strips), each
+   wall strip as a coloured band with white arrows (the order, from point 1), the joints `J1`, `J2` ...
+   (a thick line where the previous strip's J tab hides), the ribs as dotted lines (a small arrow: the
+   side their face tabs point to), a table (points on each strip, joints, rib boxes), a 3/4 view of
+   the finished letter, and the tricky spots that fit (narrow notches, tight inside curves, few tabs,
+   from the checks; else the sharpest corner) with close-ups. More spots get a page of their own.
+3. **Steps** (two pages, a picture each): score and fold (guide side up: solid = toward you), join the
+   strips (the J tab lies on the next strip's guide side), wall onto the front face from point 1, corners
+   and curves, ribs (which strips each one ends on), the back face (pattern side up, same outline as the
+   open box), finishing.
+
+![parts page of the L](img/letters-assembly-l-1.png)
+![map page of the L](img/letters-assembly-l-2.png)
+![joining two strips](img/letters-assembly-step-join.png)
+![the first strip on the front face](img/letters-assembly-step-wall.png)
+
+Rewrite only the instruction PDFs of a job made before (same text and options; every page's cut.svg is
+built again and must be byte-identical, else nothing is written; the pattern is taken from job.json):
+
+    vevor-crafts letters Lucy --font crafts/fonts/Shrikhand-Regular.ttf --instructions-only ~/Stickers/jobs/<folder>
+
+The backs of the pieces: piece names are 17 pt (faces at least 12 pt), the numbers on faces and wall
+strips 12 pt, `J` and `R` marks 11-12 pt; ribs say which way their tabs point ("tabs toward the top"),
+which holds whichever side the guides are printed on. Pictures: `scripts/letters-assembly-pictures.py`,
+tests `tests/test_crafts_assembly.py`.
+
 ## Strengthen and paint
 
 * A coat of PVA glue thinned 1:1 with water over the outside; let it dry.

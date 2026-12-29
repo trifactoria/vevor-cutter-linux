@@ -53,6 +53,9 @@ def letters_main(argv):
     ap.add_argument("--out", help="jobs folder (default $VEVOR_JOBS_DIR or ~/Stickers/jobs)")
     ap.add_argument("--date", help="date prefix of the job folder (default today)")
     ap.add_argument("--template-dir", help="also write every sheet as NAME.svg + NAME.pdf here")
+    ap.add_argument("--instructions-only", metavar="FOLDER",
+                    help="rewrite only the instruction PDFs of this existing job (same TEXT and options; every "
+                         "cut file must come out identical, else nothing is written)")
     a = ap.parse_args(argv)
     if not 3.0 <= a.height <= 9.0:
         ap.error("--height: 3 to 9 inches (a sheet is 11 in with the marks)")
@@ -61,6 +64,18 @@ def letters_main(argv):
     if not 1.0 <= a.min_feature <= 30.0:
         ap.error("--min-feature: 1 to 30 mm")
     from . import fontglyphs, letters
+    if a.instructions_only:
+        try:
+            files = letters.rewrite_instructions(a.instructions_only, a.text, font=a.font, height=a.height,
+                                                 depth=a.depth, ribs=a.ribs, min_feature=a.min_feature, thin=a.thin,
+                                                 pattern=a.pattern, pattern_scale=a.pattern_scale)
+        except (ValueError, OSError, letters.LayoutError, fontglyphs.GlyphError) as e:
+            print(f"vevor-crafts letters: {e}", file=sys.stderr)
+            return 2
+        for ch, f in files.items():
+            print(f"{ch}: {f}")
+        print(a.instructions_only)
+        return 0
     try:
         folder, made = letters.build_project(a.text, out_dir=a.out, date=a.date, height=a.height, depth=a.depth,
                                              ribs=a.ribs, name=a.name, template_dir=a.template_dir, font=a.font,
