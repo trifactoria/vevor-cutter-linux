@@ -1,4 +1,4 @@
-# Leaf tags from leaf sheets
+# Leaf tags from leaf sheets and single leaf pictures
 
 `vevor-stickers leaves SHEET.png... --names "Lentils,Chickpeas,..."` makes cardstock hang tags shaped like
 real leaves, the name printed on a blank plate, one project with one page per leaf type.
@@ -50,3 +50,37 @@ name, cut line red) and `leaves-page.png` (one nested page).  They are in `docs/
   arcs and the margin ring are left round the hole.
 
 Tests: `tests/test_leaves.py` (synthetic sheets; the two real sheets from `$VEVOR_TRACE_PICTURES` if present).
+
+## Single-leaf pictures (one tag per file)
+
+```
+vevor-stickers leaves oak.png maple.png ... olive.png \
+    --names "Lentils,Chickpeas,Black Beans,White Rice,Basmati Rice,Quinoa,Oats,Flour,Sugar,Pasta" \
+    --only "coffee=Coffee*6" --name "Leaf tags (single leaves)" --slug leaf-tags-single-leaves
+```
+
+A file with one connected leaf is a single tag (auto-detected: one leaf per file for every file);
+`--single` forces it and drops any other piece (halo specks, a stray blob), keeping the biggest.  The leaf
+type is the file name (`baylaurel` becomes `bay-laurel`; `--leaf-names` overrides).  The same code as for
+sheets finds the plate (a round or oval cream region; the coloured ring line round it stays), paints it
+clean, fits the name (one or two lines) and traces the cut line.
+
+- **Size**: 1.8 in wide, but the cut tag is never taller than **3.2 in** (the 1.5 mm margin included), so a
+  narrow leaf (willow, olive) is smaller, about 1.3 in wide.  Override with `--max-height-in`.
+- **Plate warning**: a plate under **0.9 in** across prints `WARNING <leaf>: the plate is only ...` (the
+  name is then small, 0.1 in at the least).  In the 13 sample pictures: maple 0.66, ginkgo 0.81, birch 0.85,
+  willow 0.87, oak 0.88 in.
+- **Knob hole**: it is a real cut-out.  The pictures' holes are 2.4-3.5 mm at this size, so every one is
+  cut as 4 mm (the warning says so) and the cut line is pushed out round the knob to leave 2 mm of cardstock,
+  which grows the knob in the cut line only; the printed knob is not changed.
+- **`--only LEAF=NAME[*N],...`** (repeatable): that leaf type gets only these names, e.g. `coffee=Coffee*6`.
+- The single-leaf project has a page per leaf type, `cardstock-65lb`, 4 marks, tags nested.  The sample
+  weak-shape notes (ginkgo, olive) apply to the sheets only.
+
+Pictures: `scripts/leaf-pictures.py --single docs/img FILE...` writes `leaves-single-contact-sheet.png`
+(13 leaves, sample name), `leaves-single-page.png` (one nested page) and `leaves-single-cut-<leaf>.png`
+(cut line red, first two files).  Tests: `SingleLeaf` (synthetic) and `RealSingles` (the 13 files from
+`$VEVOR_TRACE_PICTURES/leaf/` if present).
+
+Poor ones in the sample set: **maple** (plate 0.66 in, the smallest text), **ginkgo** (a fan shape, plate
+0.81 in), **willow** (narrow: 1.3 in wide, plate 0.87 in).  The tags themselves cut cleanly.

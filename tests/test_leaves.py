@@ -214,6 +214,104 @@ class Project(unittest.TestCase):
         job = json.loads((Path(self.tmp.name) / "2026-01-04-t" / "job.json").read_text())
         self.assertEqual(job["pages"][0]["stickers"], 3)
 
+def single_leaf(hole_r=8, narrow=False):
+    """One leaf: a pointed ellipse with a knob and hole at the top, a cream round plate, and a faint
+    coloured halo ring (must be ignored)."""
+    w = 260 if narrow else 440
+    im = Image.new("RGB", (w + 40, 900), (255, 255, 255))
+    d = ImageDraw.Draw(im)
+    cx = (w + 40) // 2
+    d.ellipse([cx - w // 2, 150, cx + w // 2, 880], fill=(150, 190, 140))
+    d.ellipse([cx - 30, 60, cx + 30, 130], fill=(150, 190, 140))
+    d.rectangle([cx - 8, 120, cx + 8, 170], fill=(150, 190, 140))
+    d.ellipse([cx - hole_r, 95 - hole_r, cx + hole_r, 95 + hole_r], fill=(255, 255, 255))
+    d.ellipse([cx - 110, 400, cx + 110, 620], fill=(230, 120, 60))
+    d.ellipse([cx - 106, 404, cx + 106, 616], fill=CREAM)
+    return im
+
+
+class SingleLeaf(unittest.TestCase):
+    def test_single_file_is_one_leaf_named_by_file(self):
+        with tempfile.TemporaryDirectory() as t:
+            f = Path(t) / "baylaurel.png"
+            single_leaf().save(f)
+            leaves = LV.split_sheet(f)
+            self.assertEqual([l.name for l in leaves], ["bay-laurel"])
+            self.assertAlmostEqual(leaves[0].plate[2], 106, delta=3)
+            self.assertAlmostEqual(leaves[0].plate[3], 106, delta=3)
+
+    def test_single_flag_drops_loose_pieces(self):
+        im = single_leaf()
+        ImageDraw.Draw(im).ellipse([5, 5, 120, 120], fill=(0, 0, 200))     # a separate blob
+        ImageDraw.Draw(im).ellipse([30, 30, 95, 95], fill=CREAM)           # with a plate of its own
+        self.assertEqual(len(LV.split_sheet(im, names=["a", "b"])), 2)
+        self.assertEqual(len(LV.split_sheet(im, names=["a"], single=True)), 1)
+
+    def test_small_hole_enlarged_and_ring_kept(self):
+        lf = LV.split_sheet(single_leaf(hole_r=7), names=["x"])[0]
+        st = LV.make_sticker(lf, "Flour", max_height_in=3.08)
+        self.assertEqual(st.top_hole[2], T.TOP_HOLE_MM)
+        self.assertEqual(T.segments_cross(st.paths), 0)
+        # 2 mm of cardstock between the hole and the cut line
+        hx, hy, hd = st.top_hole
+        outer = max(st.paths, key=lambda p: np.ptp(p[:, 0]) * np.ptp(p[:, 1]))
+        gap = min(np.hypot(outer[:, 0] - hx, outer[:, 1] - hy)) / MM - hd / 2
+        self.assertGreaterEqual(gap, 1.9)
+
+    def test_narrow_leaf_height_capped_and_plate_warning(self):
+        with tempfile.TemporaryDirectory() as t:
+            f = Path(t) / "willow.png"
+            single_leaf(narrow=True).save(f)
+            log = []
+            folder = LV.make_project([f], ["Lentils", "Oats"], jobs_dir=t, date="2026-01-05",
+                                     overrides={"willow": ["Willow"] * 3}, log=log.append)
+            job = json.loads((folder / "job.json").read_text())
+            self.assertEqual(job["pages"][0]["stickers"], 3)
+            h = float(job["pages"][0]["description"].split(" x ")[1].split(" in")[0])
+            self.assertLessEqual(h, 3.2)
+
+    def test_plate_warning(self):
+        with tempfile.TemporaryDirectory() as t:
+            f = Path(t) / "tiny.png"
+            # a plate 212 px wide on a leaf 440 wide is ~0.87 in at 1.8 in: under the 0.9 in limit
+            single_leaf().save(f)
+            log = []
+            LV.make_project([f], ["A"], single=True, jobs_dir=t, date="2026-01-06", log=log.append)
+            self.assertTrue(any("plate is only" in l for l in log), log)
+
+    def test_parse_only(self):
+        self.assertEqual(LV.parse_only(["coffee=Coffee*3", "x=A, B"]), {"coffee": ["Coffee"] * 3, "x": ["A", "B"]})
+
+    def test_cli_single(self):
+        with tempfile.TemporaryDirectory() as t:
+            for n in ("oak", "coffee"):
+                single_leaf().save(Path(t) / f"{n}.png")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = cli.main(["leaves", str(Path(t) / "oak.png"), str(Path(t) / "coffee.png"), "--names",
+                               "Lentils,Oats", "--only", "coffee=Coffee*4", "--jobs-dir", t, "--date",
+                               "2026-01-07", "--slug", "s", "--name", "Leaf tags (single leaves)"])
+            self.assertEqual(rc, 0)
+            job = json.loads((Path(t) / "2026-01-07-s" / "job.json").read_text())
+            self.assertEqual([(p["id"], p["stickers"]) for p in job["pages"]], [("oak", 2), ("coffee", 4)])
+
+
+SINGLES = PICTURES / "leaf"
+LEAF_FILES = "oak maple birch holly coffee aspen beech willow magnolia eucalyptus baylaurel ginkgo olive".split()
+
+
+@unittest.skipUnless(all((SINGLES / f"{n}.png").exists() for n in LEAF_FILES), "the single leaf pictures are not here")
+class RealSingles(unittest.TestCase):
+    def test_thirteen_leaves(self):
+        for n in LEAF_FILES:
+            lf = LV.split_sheet(SINGLES / f"{n}.png")[0]
+            self.assertEqual(lf.warnings, [], n)
+            st = LV.make_sticker(lf, "Basmati Rice", max_height_in=3.2 - 2 * T.BORDER_MM / 25.4)
+            self.assertGreaterEqual(st.top_hole[2], 3.5, n)
+            self.assertEqual(T.segments_cross(st.paths), 0, n)
+            self.assertEqual(st.n_outer, 1, n)
+            self.assertLessEqual(st.height / DPI, 3.2 + 0.01, n)
+
 
 @unittest.skipUnless((PICTURES / "leaves-a.png").exists() and (PICTURES / "leaves-b.png").exists(),
                      "the two leaf sheets are not here")
