@@ -612,7 +612,7 @@ def build_wall(ch, outline, depth, tab=TAB_IN, anchor_of=None, ribs=(), reach_ch
             if anchor_of:
                 for num, s in anchor_of(ri):
                     if sa - 1e-9 <= s < sb - 1e-9:
-                        labels.append((s - sa + 0.04, T + 0.17, str(num), 0.15, 0, (60, 60, 60)))
+                        labels.append((s - sa + 0.04, T + 0.17, str(num), 0.17, 0, (60, 60, 60)))
             labels.append((L + ov / 2 - 0.02, T + D / 2, f"J{jn}", 0.17, -90, (40, 40, 40)))
             labels.append((0.12, T + 0.3, f"J{jp}", 0.15, -90, (40, 40, 40)))
             pieces.append(Piece(pid, "wall", [poly], folds, tabs, labels,
@@ -776,9 +776,9 @@ def build_rib(ch, k, rib, depth, outline):
     folds = [([(x0, y0), (x1, y0)], "mountain"), ([(x0, y1), (x1, y1)], "mountain"),
              ([(x0, ym - he / 2), (x0, ym + he / 2)], "mountain"),
              ([(x1, ym - he / 2), (x1, ym + he / 2)], "mountain")]
-    face = "bottom" if rib["side"] > 0 else "top"
+    face = "top" if rib["side"] > 0 else "bottom"       # the side the face tabs point to, in the letter
     labels = [(Te + c / 2, ym - 0.05, f"{pid}", 0.24, 0, (90, 90, 90)),
-              (Te + c / 2, ym + 0.2, f"print side: {face}", 0.11, 0, (120, 120, 120))]
+              (Te + c / 2, ym + 0.2, f"tabs toward the {face}", 0.11, 0, (120, 120, 120))]
     if c >= 3.0:
         labels.append((Te + c / 2, ym + 0.38, f"{c:.1f} in long, {rib['y']:.1f} in from the bottom", 0.11, 0,
                        (120, 120, 120)))
@@ -866,7 +866,7 @@ class Letter:
         (px, py), clear = pole(o)
         py_page = o.height - py
         px_page = (o.width - px) if mirror else px
-        size = max(0.2, min(0.55, clear * 0.7))
+        size = max(0.34, min(0.55, clear * 0.7))
         title = "FRONT" if which == "front" else "BACK"
         sub = "print side = outside" if which == "front" else "mirror image, print side = outside"
         labels.append((px_page, py_page, f"{self.tag}  {title}", size * 0.5, 0, (100, 100, 100)))

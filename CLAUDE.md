@@ -133,6 +133,12 @@ optical eye, no contour-cut support) from Linux.
   --duplex long`. If a real print's back comes out turned 180 degrees, switch the edge (the page's "Flip on",
   config `duplex_edge`). `docs/duplex-and-printing.md`, tests `tests/test_crafts_duplex.py`, pictures
   `scripts/letters-duplex-pictures.py` (word "Lucky").
+- `crafts/assembly.py`: per-letter assembly pages in `instructions.pdf` and `instructions-<tag>.pdf` (job.json
+  `letter_instructions`, also `text`, `font_file`): parts drawn as their guide side looks (mirrored, names as printed)
+  + checklist, a map (face pattern side down = mirrored; numbered points, strip bands with order arrows, joints, ribs,
+  3/4 view, tricky spots from the checks), steps with pictures (tray views). `letters --instructions-only FOLDER`
+  rewrites only the PDFs after checking every cut.svg is byte-identical. Rib backs say "tabs toward the top/bottom".
+  `docs/paper-letters.md`, tests `tests/test_crafts_assembly.py`, pictures `scripts/letters-assembly-pictures.py`.
 - pnc printing by part and state: `library.print_plan(folder, scope=page|group|unprinted|all, page)`
   (batches by paper in first-appearance order), `print_runs` (duplex files with `sides=two-sided-*-edge`,
   several files in one lp job, shared-PDF pages as a page list), `/api/print-plan`, `/api/print` with

@@ -995,6 +995,9 @@ def instructions_page(letters, pattern=False):
         "flour paste or PVA thinned with 1 part water, two layers, smoothing the edges. Dry 24 hours, sand "
         "lightly, prime with gesso or white acrylic, then paint. Glue it to a board, or add a loop of string "
         "at the top (a ribbon through the wall before the back goes on).")
+    S.note("After the next page: 4 or 5 pages per letter (also as instructions-<letter>.pdf): every piece as its "
+           "back looks, a map of where each strip and rib goes, the steps with pictures and the tricky spots.",
+           size=19, colour=ins.INK)
     S.note("Nothing here talks to the cutter by itself: vevor-pnc cuts the sheets.")
     return S.done()
 
@@ -1085,8 +1088,7 @@ def build_project(text, out_dir=None, date=None, height=8.5, depth=DEFAULT_DEPTH
         else:
             pt.image.save(folder / pat_file)
     thin_picture(word).save(folder / "thin-features.png", optimize=True)
-    save_pdf(folder / "instructions.pdf", [instructions_page(letters_, pattern=pt is not None), word_page(word, table)],
-             dpi=ins.IDPI)
+    letter_files = write_instructions(folder, word, letters_, table, pt)
     chars = word.chars
     sizes = ", ".join(f"{g.ch} {g.height:.1f} x {g.width:.1f} in" for g in word.glyphs)
     warns = word.warnings() + (pt.warnings if pt is not None else [])
@@ -1103,7 +1105,9 @@ def build_project(text, out_dir=None, date=None, height=8.5, depth=DEFAULT_DEPTH
            "font": word.source.name, "height_in": round(word.height, 3), "depth_in": depth, "scale": word.scale,
            "min_feature_mm": min_feature, "thin": thin, "warnings": warns, "sheets": table,
            "word_preview": "word-preview.png",
-           "steps": JOB_STEPS if pt is None else JOB_STEPS_PATTERN, "pages": pages}
+           "steps": JOB_STEPS if pt is None else JOB_STEPS_PATTERN, "letter_instructions": letter_files,
+           "text": text, "font_file": str(Path(font).resolve()) if font else None, "ribs": ribs,
+           "pages": pages}
     if guides == "back":
         # vevor-pnc prints print_duplex on both sides (lp -o sides=two-sided-<duplex>-edge)
         job["duplex"] = duplex
@@ -1114,6 +1118,61 @@ def build_project(text, out_dir=None, date=None, height=8.5, depth=DEFAULT_DEPTH
                          "strips (the cut lines are the same as without it).")
     (folder / "job.json").write_text(json.dumps(job, indent=2) + "\n")
     return folder, letters_
+
+
+def write_instructions(folder, word, letters_, table, pattern=None):
+    """instructions.pdf (the overview, the word, then every letter's assembly pages) and one
+    instructions-<page tag>.pdf per glyph.  Returns {glyph: file name}."""
+    from . import assembly
+    folder = Path(folder)
+    files, every = {}, []
+    for g in word.glyphs:
+        pages = assembly.glyph_pages(g, pattern=pattern)
+        name = f"instructions-{g.page_tag}.pdf"
+        save_pdf(folder / name, pages, dpi=ins.IDPI)
+        files[g.ch] = name
+        every += pages
+    save_pdf(folder / "instructions.pdf", [instructions_page(letters_, pattern=pattern is not None),
+                                           word_page(word, table)] + every, dpi=ins.IDPI)
+    return files
+
+
+def rewrite_instructions(folder, text, font=None, height=8.5, depth=DEFAULT_DEPTH, ribs=3,
+                         min_feature=DEFAULT_MIN_FEATURE_MM, thin="thicken", pattern=None,
+                         pattern_scale=pat.DEFAULT_SCALE_IN, log=None):
+    """Rebuild the instruction PDFs of an existing letters job in place, nothing else.  The word is
+    built again from the same options; every page's cut.svg must come out byte-identical (else a
+    LayoutError and nothing is written), so the pictures show exactly the pieces that were cut."""
+    folder = Path(folder)
+    job = json.loads((folder / "job.json").read_text())
+    word = Word(text, font=font, height=height, depth=depth, ribs=ribs, min_feature_mm=min_feature, thin=thin,
+                log=log)
+    by_id = {p["id"]: p for p in job.get("pages", [])}
+    table = {}
+    for g in word.glyphs:
+        sheets = layout_glyph(g.parts)
+        table[g.ch] = {"faces": sum(1 for _, k in sheets if k == "faces"),
+                       "structure": sum(1 for _, k in sheets if k == "structure"), "total": len(sheets)}
+        for i, (sh, kind) in enumerate(sheets, 1):
+            pid = f"{g.page_tag}-sheet-{i}"
+            if pid not in by_id:
+                raise LayoutError(f"{pid}: not in {folder / 'job.json'} (different word or options?)")
+            _, cs = render_sheet(sh, "", dpi=30, guides="back")
+            if (folder / by_id[pid]["cut"]).read_text() != cs.svg(folds=True):
+                raise LayoutError(f"{pid}: the cut file differs from a fresh build (different word or options?)")
+    if len(by_id) != sum(t["total"] for t in table.values()):
+        raise LayoutError("the job has a different number of pages than a fresh build")
+    pt = None
+    if pattern is None and job.get("pattern"):
+        pattern = folder / job["pattern"]["file"]
+        pattern_scale = job["pattern"].get("scale_in", pattern_scale)
+    if pattern is not None:
+        pt = pat.Pattern(pattern, pattern_scale)
+    letters_ = [L for g in word.glyphs for L in g.parts]
+    files = write_instructions(folder, word, letters_, table, pt)
+    job["letter_instructions"] = files
+    (folder / "job.json").write_text(json.dumps(job, indent=2) + "\n")
+    return files
 
 
 def export_template(letter, pid, page, cs, folder, back=None):
