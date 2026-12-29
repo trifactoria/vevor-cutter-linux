@@ -36,6 +36,7 @@ FACE_PAPER = "cardstock-80lb"      # front and back faces
 WALL_PAPER = "cardstock-100lb"     # wall strips and ribs: the structure
 DEFAULT_DEPTH = 1.5
 DEFAULT_MIN_FEATURE_MM = 7.0
+DEFAULT_TABS = "v"                 # face flaps on straight runs + V-cut teeth on curves; "classic" = the old tabs
 REGION = (0.35, 0.35, PAGE_IN[0] - 0.35, CUT_MAX_Y_IN)    # cut paths stay inside (x0, y0, x1, y1); 0.35 in as the sticker sheets
 CELL = 0.04                  # nesting grid, inches
 GAP_CELLS = 2                # 2 cells = 2 mm between neighbouring pieces
@@ -730,7 +731,10 @@ class Word:
     included) is `height`; shrunk as a whole if a face would not fit a sheet."""
 
     def __init__(self, text, font=None, height=8.5, depth=DEFAULT_DEPTH, ribs=3,
-                 min_feature_mm=DEFAULT_MIN_FEATURE_MM, thin="thicken", log=None):
+                 min_feature_mm=DEFAULT_MIN_FEATURE_MM, thin="thicken", log=None, tabs=DEFAULT_TABS):
+        if tabs not in lp.TAB_MODES:
+            raise ValueError(f"--tabs: {' or '.join(lp.TAB_MODES)}")
+        self.tabs = tabs
         self.source = fg.open_source(font)
         self.text = text
         self.chars = letter_names(text, self.source)
@@ -809,8 +813,13 @@ class Word:
             o = lp.Outline(c, polys=part)
             if not fits_alone(lp.face_polys(o)[0]):
                 raise _TooWide(c)
+            tag = ptag if k == 0 else f"{ptag}.{k + 1}"
             L = lp.Letter(c, self.requested_height, self.depth, self.ribs, scale=self.scale, outline=o,
-                          tag=ptag if k == 0 else f"{ptag}.{k + 1}")
+                          tag=tag, tabs=self.tabs)
+            if self.tabs == "v" and not fits_alone(L.front.cuts[0]):
+                # the flaps make the face too big for a sheet: teeth and long tabs on the strip only
+                L = lp.Letter(c, self.requested_height, self.depth, self.ribs, scale=self.scale, outline=o,
+                              tag=tag, tabs="v", flaps=False)
             L.verify()
             letters_.append(L)
         return Glyph(c, page_tag(c, self.chars), letters_, advance=self.source.advance(c) * self.k,
@@ -976,13 +985,25 @@ def instructions_page(letters, pattern=False):
     S.step("**Glue with PVA (white glue) or book-binding glue,** not a glue stick: a thin line on the tab, press, "
            "clamp with clothespins for a minute. Join the wall segments first (overlap tab J1 under the start of "
            "the next segment, in order), around every outline and every counter (hole).")
-    S.step("**Wall to the front.** Lay the front face printed side down. Glue the wall's front tabs to the "
-           "inside of the face, matching the numbers (1, 2, 3 ...). Work around a few inches at a time. Where a "
-           "tight inside curve has no tab, fold the wall on its printed line and run a bead of glue along the join.")
-    S.step("**Ribs.** Each rib is marked on the wall (a dotted box with R1, R2 ...). Glue its end tabs to the wall "
-           "there and its long tabs to the face, then fit the next one.")
-    S.step("**Back last.** Run glue on the wall's back tabs and set the back face on top, printed side up, edges "
-           "matching. Press flat under books for an hour.")
+    if any(L.v_plan is not None for L in letters):
+        S.step("**Wall to the front.** Lay the front face printed side down and fold its flaps up: they stand along "
+               "the straight edges. Stand the wall strip outside them and glue each flap to the inside of the wall "
+               "(the strip has no tab there). On the curves the strip has V tabs, cut to fit the curve: fold them in "
+               "onto the face one at a time (on an outside curve their cuts close to about 1 mm, on an inside curve "
+               "they fan open). Match the numbers (1, 2, 3 ...) and work a few inches at a time.")
+        S.step("**Ribs.** Each rib is marked on the wall (a dotted box with R1, R2 ...). Glue its end tabs to the wall "
+               "there and its long tabs to the face, then fit the next one.")
+        S.step("**Back last.** Fold the back face's flaps down; they slide inside the wall like a lid. Glue the flaps, "
+               "the wall's back V tabs and the ribs, set the back on, printed side up. Press flat under books for an "
+               "hour.")
+    else:
+        S.step("**Wall to the front.** Lay the front face printed side down. Glue the wall's front tabs to the "
+               "inside of the face, matching the numbers (1, 2, 3 ...). Work around a few inches at a time. Where a "
+               "tight inside curve has no tab, fold the wall on its printed line and run a bead of glue along the join.")
+        S.step("**Ribs.** Each rib is marked on the wall (a dotted box with R1, R2 ...). Glue its end tabs to the wall "
+               "there and its long tabs to the face, then fit the next one.")
+        S.step("**Back last.** Run glue on the wall's back tabs and set the back face on top, printed side up, edges "
+               "matching. Press flat under books for an hour.")
     if pattern:
         S.step("**The pattern is printed.** Keep the wall strips in their order around the letter: the pattern "
                "carries on from the front face over the edge and from one strip to the next. Brush a coat of PVA "
@@ -1025,7 +1046,7 @@ def word_page(word, table):
 def build_project(text, out_dir=None, date=None, height=8.5, depth=DEFAULT_DEPTH, ribs=3, name=None, dpi=DPI,
                   paper=None, template_dir=None, log=None, font=None, min_feature=DEFAULT_MIN_FEATURE_MM,
                   thin="thicken", slug=None, pattern=None, pattern_scale=pat.DEFAULT_SCALE_IN, guides=None,
-                  duplex=dx.DEFAULT_EDGE):
+                  duplex=dx.DEFAULT_EDGE, tabs=DEFAULT_TABS):
     """Write one project folder with a page group per distinct glyph.  Returns (folder, letters)
     where letters lists every part's Letter; the Word is folder-independent and on `build_project.word`.
     paper=None puts faces on 80 lb and walls and ribs on 100 lb sheets; a paper name puts everything
@@ -1034,7 +1055,9 @@ def build_project(text, out_dir=None, date=None, height=8.5, depth=DEFAULT_DEPTH
     sheet, mirrored tiles, pattern_scale inches per picture.  The cut files do not change.
     guides: "back" puts the labels, fold lines and glue shading on a second page (print-duplex.pdf:
     front, back; print.pdf stays the clean front), "front" keeps them on the printed page; default
-    back with a pattern, front without.  duplex: the edge the printer turns the sheet on (long | short)."""
+    back with a pattern, front without.  duplex: the edge the printer turns the sheet on (long | short).
+    tabs: "v" (flaps on the faces along straight runs, V-cut teeth on the wall strip along curves) or
+    "classic" (glue tabs on the wall strip all round, as before); job.json keeps it as "tabs"."""
     dx.check_edge(duplex)
     guides = guides or ("back" if pattern is not None else "front")
     if guides not in ("front", "back"):
@@ -1043,7 +1066,7 @@ def build_project(text, out_dir=None, date=None, height=8.5, depth=DEFAULT_DEPTH
         raise ValueError("--slug: lower-case letters, digits and dashes")
     pt = pat.Pattern(pattern, pattern_scale) if pattern is not None else None
     word = Word(text, font=font, height=height, depth=depth, ribs=ribs, min_feature_mm=min_feature, thin=thin,
-                log=log)
+                log=log, tabs=tabs)
     build_project.word = word
     build_project.pattern_warnings = list(pt.warnings) if pt is not None else []
     date = date or _dt.date.today().isoformat()
@@ -1106,7 +1129,7 @@ def build_project(text, out_dir=None, date=None, height=8.5, depth=DEFAULT_DEPTH
            "min_feature_mm": min_feature, "thin": thin, "warnings": warns, "sheets": table,
            "word_preview": "word-preview.png",
            "steps": JOB_STEPS if pt is None else JOB_STEPS_PATTERN, "letter_instructions": letter_files,
-           "text": text, "font_file": str(Path(font).resolve()) if font else None, "ribs": ribs,
+           "text": text, "font_file": str(Path(font).resolve()) if font else None, "ribs": ribs, "tabs": tabs,
            "pages": pages}
     if guides == "back":
         # vevor-pnc prints print_duplex on both sides (lp -o sides=two-sided-<duplex>-edge)
@@ -1142,11 +1165,12 @@ def rewrite_instructions(folder, text, font=None, height=8.5, depth=DEFAULT_DEPT
                          pattern_scale=pat.DEFAULT_SCALE_IN, log=None):
     """Rebuild the instruction PDFs of an existing letters job in place, nothing else.  The word is
     built again from the same options; every page's cut.svg must come out byte-identical (else a
-    LayoutError and nothing is written), so the pictures show exactly the pieces that were cut."""
+    LayoutError and nothing is written), so the pictures show exactly the pieces that were cut.
+    The tab layout comes from job.json ("tabs"; a job written before it existed is "classic")."""
     folder = Path(folder)
     job = json.loads((folder / "job.json").read_text())
     word = Word(text, font=font, height=height, depth=depth, ribs=ribs, min_feature_mm=min_feature, thin=thin,
-                log=log)
+                log=log, tabs=job.get("tabs", "classic"))
     by_id = {p["id"]: p for p in job.get("pages", [])}
     table = {}
     for g in word.glyphs:

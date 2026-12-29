@@ -117,6 +117,8 @@ class OnTheLetters(unittest.TestCase):
                 d.polygon([(x * DPI, y * DPI) for x, y in cuts[0]], fill=255)
                 for hole in cuts[1:]:
                     d.polygon([(x * DPI, y * DPI) for x, y in hole], fill=0)
+                for t in pl.piece.tabs:                            # face flaps (tabs="v") stay plain
+                    d.polygon([(x * DPI, y * DPI) for x, y in (pl.xf(p) for p in t)], fill=0)
             inside = np.asarray(inside) > 0
             grown = cv2.dilate(inside.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
             self.assertGreater(int(isred.sum()), 100000, ch)

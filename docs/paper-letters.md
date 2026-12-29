@@ -108,10 +108,81 @@ joints; `R1`... the ribs.
   than 8 mm, nothing in the cut is finer than 1.5 mm, pieces are 2 mm apart, cut paths stay 0.35 in
   from the edges, 0.4 in from the marks and above y = 9.98 in.
 
+The list above is `--tabs classic`. New projects use `--tabs v` (next section).
+
+### Face flaps and V tabs (`--tabs v`, the default)
+
+The first built letter (a Shrikhand L with the pattern) stood well but took 1.5 to 2 hours, most of it
+gluing: the classic tabs are long and straight, so on curves they do not wrap and the builder cut many
+small triangles by hand. The strip round the inside curve between points 3 and 4 also seemed to come up
+short. `--tabs v` changes the gluing, not the shape of the letter:
+
+* **Straight runs** (at least 0.8 in long; every vertex turns less than 3 degrees and lies within
+  0.3 mm of the chord) get a **flap on each face**: 10.2 mm deep, ends slanted 30 degrees (more where a
+  concave corner needs it, so neighbouring flaps do not overlap in the flat), 1 mm short of the run's
+  ends. It folds away from the printed side and glues to the inside of the wall; the strip has no tab
+  there. A flap that would touch the letter or another flap in the flat (a narrow notch, a counter) is
+  shortened to its clear part or left out. If the flaps make a face too big for a sheet, that letter is
+  built without flaps (`Letter(..., flaps=False)`).
+* **Curves** get **V tabs** on the strip: a row of teeth with V cuts between them. A tooth is rigid
+  paper with its base on the chord of the curve, so its width follows the local radius R: the chord
+  strays at most 0.5 mm from the curve (width = sqrt(8 R x 0.5 mm)), the curve turns at most 40 degrees
+  (outside curves) or 25 degrees (inside curves) under one tooth, and teeth are 4 mm to 1 in wide (never
+  under 3 mm at the base).
+  * On an **outside (convex) curve** the teeth fold toward the centre of the curve and would overlap: each
+    V cut opens 2 T tan(phi / 2) + 1 mm at the free edge (T = 10.2 mm, phi = the turn between the two
+    teeth's chords), so when bent the cuts close to about 1 mm and never overlap. On a tight curve the
+    sides meet before the full depth: the tooth is made shorter, a triangle with a 2 mm tip, at least
+    4 mm deep (else left out).
+  * On an **inside (concave) curve** the teeth fan apart: a narrow V (1.5 mm at the free edge) is enough,
+    and the small turn per tooth keeps the fanned gaps a few mm; the base stays continuous.
+  * Next to a shortened tooth a V cut still opens 1.5 mm at the short tooth's tip (or the shorter one
+    is left out): no air slot the blade cannot cut.
+* **Shorter straight runs** keep one long tab; tight inside curves keep the classic cut and fold.
+* Joints keep 0.45 in after a crease (else the classic 0.15 in), so a strip never ends in a stub just
+  past a sharp corner (the classic L-W2 ended 3.8 mm past the corner at point 4, inside the 2.8 mm
+  notch).
+
+![The L's wall strip from point 2 to point 5, classic and v](img/tabs-wall-before-after.png)
+
+![The front face with its flaps](img/tabs-face-flaps.png)
+
+![V tabs on the inside curve 3-4 and on an outside curve, flat and folded](img/tabs-vtabs-inside-curve.png)
+![V tabs on an outside curve](img/tabs-vtabs-outside-curve.png)
+
+![From above: every V tab folded onto the face as rigid paper, the flaps in blue](img/tabs-top-view.png)
+
+**Why this layout.** Flaps on the straight runs are long, quick to glue, fold on a crisp printed
+line, and on the back face they work like a lid that lines the face up with the box. On curves a
+flap would have to be slit as finely as the teeth and would glue to the wall, where it is hard to
+press, so the curves keep tabs on the strip, but cut to fit, so nothing has to be trimmed by hand.
+Teeth on straight runs would only add pieces to glue. The pictures above are
+`scripts/letters-tabs-pictures.py [OUT_DIR]` (the L of the word "Ly", the same size as the built L).
+
+**The short strip, measured.** Every classic wall strip of the built L, measured along its fold line in
+the cut files, is as long as the face outline it covers: L-W1 180.42 mm, L-W2 191.85, L-W3 168.99,
+L-W4 180.42 (the face cut is 721.70 mm round, the four strips 721.70 mm); no segment differs by more
+than 0.01 mm, and the numbered points on the strip sit where they are on the face. So the strip was
+not cut short. The likely cause is the tabs: between points 3 and 4 the curve tightens to a radius
+of 7 to 10 mm near point 4, and the two classic tabs there (44 mm and 25 mm long, 10.2 mm deep, only
+2 mm gaps) would need 3.2 + 4.1 mm more free edge than they have to lie flat. A straight tab glued
+flat pulls the wall onto a tighter line, so the strip uses more length than the outline: about 7 mm
+short over 3-4, more where the hand-cut triangles did not reach the fold. On top of that L-W2 ended
+3.8 mm past the sharp corner at point 4. The paper's thickness (wall outside the face edge) adds
+under 0.3 mm per segment. `Letter.strip_lengths()` and `verify()` now check strip = outline (within
+0.5 mm) for every segment, in both layouts.
+
 ### Checks in code (`Letter.verify`, `letters.check_sheet`, tests)
 
 * each contour's wall segments add up to its perimeter, and with the overlap tabs to
-  perimeter + 0.6 in per segment; glue tabs cover at least 35 % of every contour;
+  perimeter + 0.6 in per segment; glue tabs (and face flaps) cover at least 35 % of every contour;
+* each strip, measured along its fold line, is as long as the outline it covers (within 0.5 mm);
+* `--tabs v`: every stretch of a contour is glued once (a face flap or a wall tab, never both, no two
+  tabs over the same stretch: `letterparts.coverage`), and neighbouring teeth folded onto the face as
+  rigid paper do not overlap (`letterparts.bent_overlaps`); tests in `tests/test_crafts_vtabs.py`
+  (Shrikhand "Hay", "Lucky", "Ly", Poppins "Bog", the bundled "SQ8", a square with a round counter, a
+  disk: strip lengths, overlap, outside-curve gaps under 3 mm, sizes, tooth counts, flaps clear of the
+  letter, the project, the CLI, a simulated cut of a face and a wall sheet);
 * no two contour segments cross (the wall, standing square on the face, would run through itself)
   and no glue tab reaches out of the letter (`letterparts.wall_problems`); checked for Shrikhand
   "Hay" at 1.5 in depth in `tests/test_crafts_fontletters.py`;
@@ -147,8 +218,11 @@ Sheet 1 of each letter carries a small assembly picture at the bottom (below the
 4. Lay the front face printed side down. Glue the wall's front tabs to its inside, matching the
    numbers, a few inches at a time, clothespins along the edge. At a tight inside curve (no tab,
    a printed fold), fold the wall and run a bead of glue along the inside of the join.
+   With `--tabs v`: fold the face's flaps up first; the wall stands outside them, each flap glues to
+   the inside of the wall, and on the curves the strip's V tabs fold onto the face one at a time.
 5. Glue each rib in the box marked `R1`... on the wall (end tabs on the wall, long tabs on the face).
 6. Glue the back tabs, set the back face on top (printed side out) and press under books for an hour.
+   With `--tabs v` the back face's flaps fold down and slide inside the wall like a lid.
 
 ### Assembly instructions per letter (`crafts/assembly.py`)
 
@@ -178,7 +252,8 @@ Sheet 1 of each letter carries a small assembly picture at the bottom (below the
 ![the first strip on the front face](img/letters-assembly-step-wall.png)
 
 Rewrite only the instruction PDFs of a job made before (same text and options; every page's cut.svg is
-built again and must be byte-identical, else nothing is written; the pattern is taken from job.json):
+built again and must be byte-identical, else nothing is written; the pattern and the tab layout are taken
+from job.json, a job without `"tabs"` is classic):
 
     vevor-crafts letters Lucy --font crafts/fonts/Shrikhand-Regular.ttf --instructions-only ~/Stickers/jobs/<folder>
 
@@ -209,6 +284,10 @@ blue marks) and a PDF with the same geometry. Pictures: `scripts/letters-font-pi
 
 * That the tabs and V notches really lie flat on the faces of a real cardstock letter, and the
   wall strip's length is right (paper thickness is ignored except for the 0.8 mm rib clearance).
+  (The classic L was built: it stands and looks good; see the V tabs section for what changed.)
+* `--tabs v`: that the face flaps fold cleanly on 80 lb, slide inside the wall when the back goes on,
+  and that the V tabs close to about 1 mm on outside curves on real card; whether building takes less
+  time than the classic L.
 * That folding the wall at a tight inside curve looks better than curling it, and that the face
   then still covers the wall there.
 * That the rib tabs and the wall end up where the printed boxes say; the glue order in practice.

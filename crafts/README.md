@@ -31,6 +31,8 @@ flexagon sheet is sampled from the print through the folding model.
 `letters TEXT` makes one project with a page group per letter: front, back, wall strips and ribs on
 cardstock sheets, the word at its true proportions, from any .ttf/.otf (`--font`; default the bundled
 Poppins Bold capitals), thin parts thickened or trimmed ([docs/paper-letters.md](../docs/paper-letters.md)).
+Glue layout `--tabs v` (default): flaps on the faces along straight edges, V-cut teeth sized to each curve on
+the wall strip; `--tabs classic` keeps the long wall tabs.
 
 ## Images
 
