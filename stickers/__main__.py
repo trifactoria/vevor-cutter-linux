@@ -44,6 +44,15 @@ def main(argv=None):
     j.add_argument("--overwrite", action="store_true")
     j.add_argument("--blank-preview", action="store_true")
 
+    n = sub.add_parser("nouveau", help="Art Nouveau jar labels (label sheet) or cardstock hang tags: "
+                                       "one project, one page per style, the ten pantry names")
+    n.add_argument("project", choices=["labels", "tags"])
+    n.add_argument("--slug", help="folder name part (default pantry-labels-nouveau / pantry-hang-tags)")
+    n.add_argument("--jobs-dir")
+    n.add_argument("--date")
+    n.add_argument("--overwrite", action="store_true")
+    n.add_argument("--blank-preview", action="store_true")
+
     m = sub.add_parser("combine", help="copy existing job folders into one multi-page project "
                                        "(the originals stay)")
     m.add_argument("jobs", nargs="+", help="job folders, one page each")
@@ -68,6 +77,10 @@ def main(argv=None):
             J.combine_jobs(folder, a.name, [J.jobs_dir(a.jobs_dir) / j if "/" not in j else j for j in a.jobs],
                            a.description)
             print(folder)
+            return 0
+        if a.cmd == "nouveau":
+            from . import nouveau
+            nouveau.make_project(a.project, None, a.jobs_dir, a.date, a.slug, a.overwrite, a.blank_preview)
             return 0
         if a.cmd == "jars":
             from . import jarlabels
