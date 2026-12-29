@@ -10,6 +10,7 @@ cropped, scaled and mirrored. Nothing here talks to the cutter or the printer.
 scripts/vevor-crafts card-xmas      # pop-up card + cover sticker sheet (2 jobs)
 scripts/vevor-crafts flexagon       # two trihexaflexagons on one sheet
 scripts/vevor-crafts dodeca         # dodecahedron ornament
+scripts/vevor-crafts letters LAO    # big 3D paper letters (A-Z, 0-9), see ../docs/paper-letters.md
 scripts/vevor-crafts all
 scripts/vevor-crafts roles          # the image roles
 scripts/vevor-crafts all --synthetic --out /tmp/demo   # drawn stand-ins, no photos
@@ -24,6 +25,11 @@ The pictures below were made with `--synthetic`.
 Instruction sheets: [card](../docs/img/crafts-card-instructions.png),
 [flexagon](../docs/img/crafts-flexagon-instructions.png). The bottom of the
 flexagon sheet is sampled from the print through the folding model.
+
+![3D paper letters](../docs/img/letters-assembled.png)
+
+`letters TEXT` makes one project with a page group per letter: front, back, wall strips and ribs on
+cardstock sheets ([docs/paper-letters.md](../docs/paper-letters.md)).
 
 ## Images
 

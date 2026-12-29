@@ -4,6 +4,7 @@
 #   vevor-crafts flexagon       trihexaflexagons
 #   vevor-crafts dodeca         dodecahedron ornament
 #   vevor-crafts all            all of them
+#   vevor-crafts letters TEXT   big 3D paper letters (A-Z, 0-9)
 #   vevor-crafts roles          image roles for ~/.config/vevor-crafts/images.json
 # Add --synthetic to use drawn stand-in images.  Never talks to the cutter.
 set -euo pipefail

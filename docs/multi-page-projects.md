@@ -8,7 +8,9 @@ titles), print only that page, and cut it. A job without `pages` is one page.
 
 Write one folder with a `job.json` whose `pages` list has one entry per page:
 `{id, title, description, cut, print, print_page, preview, paper, stickers,
-steps, marks_in}`. Ids match `[A-Za-z0-9][A-Za-z0-9._-]*` and are unique. Every
+steps, marks_in}`. Optional `group` / `group_title` (text) put pages in a group, for example one letter's sheets in
+`vevor-crafts letters`: the project page then shows a button per group above the page grid and the
+grid lists the picked group's pages; pages without a group show all together as before. Ids match `[A-Za-z0-9][A-Za-z0-9._-]*` and are unique. Every
 key of a page overrides the same key of the job, so the job holds what is
 shared (name, description, paper, steps) and a page holds its own files, which
 are named relative to the folder (usually `pages/<id>/cut.svg`, `print.pdf`,
