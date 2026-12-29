@@ -673,6 +673,13 @@ renders the picture below.
 
 ![shaped jar labels](docs/img/jar-art-contact-sheet.png)
 
+More colour: `vevor-stickers nouveau labels` makes the "Pantry labels: Nouveau" project (six
+Art Nouveau / botanical styles, Fondamento font) and `vevor-stickers nouveau tags` the
+"Pantry hang tags (cardstock)" project (five tags with 5 x 10 mm twine slots, printed on the
+front only). See [docs/hang-tags.md](docs/hang-tags.md), including how to try a tag on a jar.
+
+![nouveau labels and hang tags](docs/img/nouveau-contact-sheet.png)
+
 Cut-line quality: every outline is grown by the border, opened with a 1.5 mm
 disk (so no spike or needle thinner than that is left, as on antennae), closed
 and smoothed. Only the largest piece is kept. Holes of 20 mm² or more are cut

@@ -58,7 +58,7 @@ def render_print(placed):
     return pg
 
 
-def render_preview(page, paths_in, scale=0.5):
+def render_preview(page, paths_in, scale=0.5, seam=True):
     """The print (or a white page, if page is None) with the cut lines and the seam drawn on it."""
     w, h = int(L.W * scale), int(L.H * scale)
     if page is None:
@@ -73,10 +73,11 @@ def render_preview(page, paths_in, scale=0.5):
     d = ImageDraw.Draw(ov)
     seam = L.SEAM_IN * k
     band = L.SEAM_CLEAR_IN * k
-    d.rectangle([0, seam - band, w, seam + band], fill=(255, 220, 0, 55))
-    for x in range(0, w, 12):
-        d.line([(x, seam), (x + 6, seam)], fill=(200, 130, 0, 255), width=1)
-    d.text((6, seam - band + 2), "seam 5.5 in (no cuts within 0.3 in)", fill=(160, 100, 0, 255))
+    if seam:
+        d.rectangle([0, seam - band, w, seam + band], fill=(255, 220, 0, 55))
+        for x in range(0, w, 12):
+            d.line([(x, seam), (x + 6, seam)], fill=(200, 130, 0, 255), width=1)
+        d.text((6, seam - band + 2), "seam 5.5 in (no cuts within 0.3 in)", fill=(160, 100, 0, 255))
     for mx, my in L.MARKS_IN:
         d.ellipse([mx * k - L.MARK_CLEAR_IN * k, my * k - L.MARK_CLEAR_IN * k,
                    mx * k + L.MARK_CLEAR_IN * k, my * k + L.MARK_CLEAR_IN * k],
@@ -104,11 +105,11 @@ def cut_svg(paths_in):
     return "\n".join(out) + "\n"
 
 
-def write_page_files(folder, name, placed, blank_preview=False):
+def write_page_files(folder, name, placed, blank_preview=False, seam=True):
     """Check one page and write print.pdf, cut.svg and preview.png into folder.
     Raises LayoutError if a hard check fails.  Returns the paths (inches)."""
     paths = page_paths_in(placed)
-    problems = L.check_paths(paths)
+    problems = L.check_paths(paths, seam=seam)
     if problems:
         raise LayoutError(f"{name}: " + "; ".join(problems))
     folder = Path(folder)
@@ -116,7 +117,7 @@ def write_page_files(folder, name, placed, blank_preview=False):
     page = render_print(placed)
     page.save(folder / "print.pdf", "PDF", resolution=float(L.DPI))
     (folder / "cut.svg").write_text(cut_svg(paths))
-    render_preview(None if blank_preview else page, paths).save(folder / "preview.png")
+    render_preview(None if blank_preview else page, paths, seam=seam).save(folder / "preview.png")
     return paths
 
 
@@ -146,22 +147,25 @@ def page_entry(pid, title, files, stickers, description="", steps=None, paper="l
 
 
 def write_project(folder, name, pages, description="", notes="", created=None, blank_preview=False,
-                  steps=None):
+                  steps=None, paper="labels-2x-half-letter"):
     """Write a multi-page project: one letter sheet per page.
 
     pages: [(page id, title, placed, description)].  Each page's files go in
     <folder>/pages/<id>/ (print.pdf, cut.svg, preview.png); job.json lists
-    them under `pages`.  Every page passes the same hard checks as write_job.
+    them under `pages`.  Every page passes the same hard checks as write_job
+    (the seam band only on label sheets: `paper` is a key of pnc/papers.py).
     A job.json without `pages` is one page; this is the multi-page form.
     """
     folder = Path(folder)
     created = created or datetime.datetime.now().replace(microsecond=0)
     entries = []
     for pid, title, placed, desc in pages:
-        write_page_files(folder / "pages" / pid, f"{name} / {title}", placed, blank_preview)
-        entries.append(page_entry(pid, title, f"pages/{pid}", len(placed), desc, steps))
+        write_page_files(folder / "pages" / pid, f"{name} / {title}", placed, blank_preview,
+                         seam=paper.startswith("labels"))
+        entries.append(page_entry(pid, title, f"pages/{pid}", len(placed), desc, steps, paper))
     job = {"name": name, "created": created.isoformat(), "page": "letter",
-           "labels": "2x-half-letter", "paper": "labels-2x-half-letter", "notes": notes,
+           "labels": "2x-half-letter" if paper.startswith("labels") else "none",
+           "paper": paper, "notes": notes,
            "description": description or f"{len(entries)} pages: pick one, print it, cut it.",
            "steps": list(steps or STICKER_STEPS), "pages": entries}
     (folder / "job.json").write_text(json.dumps(job, indent=2) + "\n")

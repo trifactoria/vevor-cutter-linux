@@ -36,6 +36,7 @@ DETAIL_CLEAR_MM = 1.0           # printed detail to cut path
 FRAME_MM = 1.3                  # outer edge of the frame lines, from the cut path
 BLEED_MM = 0.6                  # paper colour past the cut line
 TEXT_CLEAR_MM = 2.2             # name and write-in lines stay this far in
+TEXT_PAD = int(0.6 * PX)              # strict text fit: margin of the text measuring canvas: overflow must not be cropped away
 
 PLUM, CREAM, GOLD, GRAY = JL.PLUM, JL.CREAM, JL.GOLD, JL.GRAY
 BROWN = (122, 84, 56)
@@ -273,9 +274,12 @@ class Label:
         self.d = ImageDraw.Draw(self.ink)
 
     # text
-    def name_text(self, zone, color=PLUM, max_em_in=0.52, min_em_in=0.2, dy_in=0.0):
+    def name_text(self, zone, color=PLUM, max_em_in=0.52, min_em_in=0.2, dy_in=0.0, strict=False):
         """Fit the name into `zone` (bool mask) in the biggest Pacifico size that keeps every
-        letter TEXT_CLEAR_MM inside the cut paths; one line, or two when it has a space."""
+        letter TEXT_CLEAR_MM inside the cut paths; one line, or two when it has a space.
+        strict: measure on a canvas padded far past the zone, so a name that is too big can
+        never pass by being cropped (the ten shaped styles keep the old, looser measure)."""
+        pad = TEXT_PAD if strict else 2 * K
         allowed = zone & self.safe(TEXT_CLEAR_MM)
         ys, xs = np.where(allowed)
         if not len(ys):
@@ -294,18 +298,21 @@ class Label:
             while em >= min_em_in - 1e-9:
                 f = name_font(int(em * PX), self.font)
                 lh = 1.0 * em * PX
-                im = Image.new("L", (x1 - x0 + 4 * K, y1 - y0 + 4 * K), 0)
+                if strict and max(f.getlength(ln) for ln in lines) > (x1 - x0) + 4 * K:
+                    em -= 0.01
+                    continue
+                im = Image.new("L", (x1 - x0 + 2 * pad, y1 - y0 + 2 * pad), 0)
                 dr = ImageDraw.Draw(im)
                 for i, ln in enumerate(lines):
-                    dr.text(((x1 - x0) / 2 + 2 * K, (y1 - y0) / 2 + 2 * K + (i - (len(lines) - 1) / 2) * lh), ln,
+                    dr.text(((x1 - x0) / 2 + pad, (y1 - y0) / 2 + pad + (i - (len(lines) - 1) / 2) * lh), ln,
                             font=f, fill=255, anchor="mm")
                 a = np.array(im) > 100
                 yy, xx = np.where(a)
                 if len(yy):
-                    ix = (xx.min() + xx.max()) / 2 - (x1 - x0) / 2 - 2 * K
-                    iy = (yy.min() + yy.max()) / 2 - (y1 - y0) / 2 - 2 * K
+                    ix = (xx.min() + xx.max()) / 2 - (x1 - x0) / 2 - pad
+                    iy = (yy.min() + yy.max()) / 2 - (y1 - y0) / 2 - pad
                     dx, dy = int(round(-ix + (cx - (x0 + x1) / 2))), int(round(-iy + (cy - (y0 + y1) / 2)))
-                    px_, py_ = xx - 2 * K + dx, yy - 2 * K + dy
+                    px_, py_ = xx - pad + dx, yy - pad + dy
                     ok = (px_ >= 0).all() and (py_ >= 0).all() and (px_ < sub.shape[1]).all() \
                         and (py_ < sub.shape[0]).all() and sub[py_.clip(0, sub.shape[0] - 1),
                                                                px_.clip(0, sub.shape[1] - 1)].all()
@@ -320,10 +327,10 @@ class Label:
         f = name_font(int(em * PX), self.font)
         lh = 1.0 * em * PX
         # ink centre offset again for the final draw
-        tmp = Image.new("L", (x1 - x0 + 4 * K, y1 - y0 + 4 * K), 0)
+        tmp = Image.new("L", (x1 - x0 + 2 * pad, y1 - y0 + 2 * pad), 0)
         td = ImageDraw.Draw(tmp)
         for i, ln in enumerate(lines):
-            td.text(((x1 - x0) / 2 + 2 * K, (y1 - y0) / 2 + 2 * K + (i - (len(lines) - 1) / 2) * lh), ln, font=f,
+            td.text(((x1 - x0) / 2 + pad, (y1 - y0) / 2 + pad + (i - (len(lines) - 1) / 2) * lh), ln, font=f,
                     fill=255, anchor="mm")
         for i, ln in enumerate(lines):
             self.d.text(((x1 - x0) / 2 + x0 + dx, (y1 - y0) / 2 + y0 + dy + (i - (len(lines) - 1) / 2) * lh), ln,
@@ -575,6 +582,7 @@ class Style:
     desc: str
     shape: object
     paint: object
+    canvas: tuple = (3.6, 2.4)       # drawing canvas in inches (w, h)
 
 
 STYLES = {
@@ -602,11 +610,12 @@ class ArtLabel:
     k: int = K
 
 
-def build_label(style, name, kind="grain", font=None):
-    """One label as an ArtLabel (sticker = image with bleed + cut paths)."""
-    st = STYLES[style]
+def build_label(style, name, kind="grain", font=None, styles=None):
+    """One label as an ArtLabel (sticker = image with bleed + cut paths).
+    `styles` is the registry the style id comes from (default STYLES)."""
+    st = (styles or STYLES)[style]
     rnd = random.Random(f"{style}/{name}")
-    sh = Shape()
+    sh = Shape(*st.canvas)
     st.shape(sh, name, kind, rnd)
     r = MIN_FEATURE_MM / 2 * MMK
     mask = open_close(sh.mask(), r)
@@ -642,8 +651,8 @@ def build_label(style, name, kind="grain", font=None):
     return ArtLabel(Sticker(img, paths, label=name, style=style), mask, detail, L.text_info)
 
 
-def build(items, style, font=None):
-    return [build_label(style, *JL.parse_item(t), font=font) for t in items]
+def build(items, style, font=None, styles=None):
+    return [build_label(style, *JL.parse_item(t), font=font, styles=styles) for t in items]
 
 
 def arrange(stickers):

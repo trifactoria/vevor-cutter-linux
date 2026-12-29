@@ -21,7 +21,7 @@ MARK_LINE_PX = 4
 MARKS_IN = [(0.60, 0.45), (7.87, 0.45), (0.60, 9.98), (7.87, 9.98)]
 
 
-def check_paths(paths_in, marks=MARKS_IN):
+def check_paths(paths_in, marks=MARKS_IN, seam=True):
     """Hard checks on closed paths (lists of (x, y) in inches).
 
     Returns a list of problems; empty means the page is fine.
@@ -39,7 +39,7 @@ def check_paths(paths_in, marks=MARKS_IN):
             problems.append(f"path {n}: outside the {MARGIN_IN} in margins "
                             f"(x {x0:.3f}..{x1:.3f}, y {y0:.3f}..{y1:.3f})")
         # A path is connected, so it meets the band iff its y range does.
-        if y0 < SEAM_IN + SEAM_CLEAR_IN - 1e-9 and y1 > SEAM_IN - SEAM_CLEAR_IN + 1e-9:
+        if seam and y0 < SEAM_IN + SEAM_CLEAR_IN - 1e-9 and y1 > SEAM_IN - SEAM_CLEAR_IN + 1e-9:
             problems.append(f"path {n}: crosses the seam band "
                             f"(y {y0:.3f}..{y1:.3f}, band {SEAM_IN - SEAM_CLEAR_IN:.2f}..{SEAM_IN + SEAM_CLEAR_IN:.2f})")
         for k, (mx, my) in enumerate(marks, 1):
