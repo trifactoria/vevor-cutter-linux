@@ -1,38 +1,33 @@
-"""Painting stencils for a set of three canvases (stars surfing a foam wave).
+"""Painting stencils for a set of three canvases (stars surfing a foam wave), traced from a pencil drawing.
 
-`vevor-stickers canvas MOCKUP.png`: a flat-colour picture of three canvases
-side by side (cream gaps between them) becomes a vinyl project, one page per
-stencil.  Each sheet is 12 x 15 in: the 11 x 14 in canvas centred on it
-(SHEET_MARGIN_IN all round), the shapes running to the canvas edge and
-BLEED_IN beyond it (paint carries over the edge), four cut ticks marking the
-canvas corners, and the sheet outline cut last.
+`vevor-stickers canvas DRAWING.jpg [--mockup MOCKUP.png]`: a photo of the outline drawing (three framed
+pencil drawings side by side) becomes a vinyl project, one page per stencil.  Each sheet is 12 x 15 in:
+the 11 x 14 in canvas centred on it (SHEET_MARGIN_IN all round), the shapes running to the canvas edge and
+BLEED_IN beyond it (paint carries over the edge), eight cut ticks marking the canvas corners, and the sheet
+outline cut last.
 
-How the picture is used:
+How the drawing is used (stickers.canvastrace does the tracing):
 
-* Colour clusters (k-means, OpenCV) are matched to the paints: sky blue (the
-  base coat), water pink, star pink, white foam, and a paler accent blue.
-* The stars are traced from the picture (largest star-pink piece per canvas)
-  and placed on the true-size canvas: the middle one STAR_W_IN wide, the side
-  ones at the same scale, each lowered until it nearly rides the foam.
-* The foam is drawn, not traced: equal bubbles evenly spaced along one wave
-  line that runs across all three canvases (as if they touched), so the foam
-  meets the same heights where the canvases hang side by side.  The foam row
-  sits low (the wave looms over the viewer: foam and water are the lower ~40%).
-* The water (pink, white lines, accent bands) is traced from the picture and
-  scaled with the canvas width; its top starts under the foam and the bottom
-  is simply cropped by the canvas edge.  The right canvas is the mirror of the
-  left one; the middle is symmetric.
+* Everything is traced: the stars, the foam bubbles, the water arcs and fan lines, the thin crescents
+  between double arcs.  Each frame is rectified to 11 in wide; every outline is the middle of a pencil line,
+  smoothed (no wobble, corners such as star points kept).  Nothing is redrawn: the bubbles keep the size,
+  shape and place the drawing gives them.
+* Colours as in the flat-colour mockup: sky = the base coat (baby blue), stars pale pink, foam white, water
+  dark pink, every pencil line in the water a white line MIN_LINE_MM wide, a blue strip between overlapping
+  bubbles, the thin crescents between double arcs and the shading crescent in each bubble accent (kept
+  covered: base blue).  With --mockup, the paints are matched to the mockup's colour clusters for the report.
+* Layout: the drawing keeps its scale (frame width = 11 in).  Each canvas is a 14 in window of its frame:
+  the sky above is trimmed (the middle's foam top at FOAM_TOP_IN) and the water below is cut off by the
+  canvas bottom, so the wave looms over the viewer.  The side canvases' window is nudged up or down by the
+  least amount that makes their foam meet the middle canvas's foam at the seams.
+* One side canvas is traced (the one that traces cleaner: the smoothed outlines closer to the pencil), the
+  other is its exact mirror.
 
-Stencils, painted in this order over a base coat of sky blue (no stencil):
-1 water (pink windows), 2 stars, 3 foam (white windows: the bubbles and the
-water lines).  The accent bands stay covered on every stencil, so they keep
-the base coat.  Two registration windows (REG_D_IN circles) sit inside the
-canvas at the same place on every sheet.  Windows are at least MIN_WINDOW_MM
-wide, water lines at least MIN_LINE_MM.
+Stencils, painted in this order over a base coat of sky blue (no stencil): 1 water (pink windows), 2 stars,
+3 foam (white windows: the bubbles and the water lines).  Two registration windows (REG_D_IN circles) sit
+inside the canvas at the same place on every sheet.  Windows are at least MIN_WINDOW_MM wide.
 
-Raster work at RES px per inch over the canvas plus RASTER_MARGIN_IN all
-round; the outlines are smoothed with trace.smooth_closed and simplified.
-Cut paths are in sheet inches.
+Rasters are RES px per inch over the canvas plus RASTER_MARGIN_IN all round; cut paths in sheet inches.
 """
 import datetime
 import json
@@ -45,11 +40,13 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw
 
+from . import canvastrace as T
 from . import job as J
 from .trace import smooth_closed
 
 RES = 200                       # raster px per inch
 PX_MM = RES / 25.4
+
 PAGE_W_IN, PAGE_H_IN = 11.0, 14.0   # the canvas
 SHEET_MARGIN_IN = 0.5           # vinyl round the canvas: the sheet is 12 x 15 in
 BLEED_IN = 0.25                 # windows run this far past the canvas edge (paint carries over it)
@@ -58,24 +55,22 @@ TICK_IN = (0.3, 0.46)           # corner ticks: cut along the canvas edge lines,
 REG_D_IN = 0.25                 # registration windows (circles)
 REG_IN = ((0.9, 0.9), (10.1, 0.9))   # their centres on the canvas (from its top-left corner), every sheet
 MIN_WINDOW_MM = 2.5             # no window narrower than this
-MIN_LINE_MM = 4.0               # water lines are widened to at least this
+MIN_LINE_MM = 4.0               # the pencil lines in the water become white lines this wide
 TRAP_MM = 0.5                   # pink windows reach this far under the white (no blue gap if it shifts)
 STRIP_MM = 2.5                  # blue line between overlapping bubbles
-SPECK_MM2 = 60.0                # white pieces in the water smaller than this are specks
 CRUMB_MM2 = 25.0                # windows smaller than this are dropped
 SIMPLIFY_IN = 0.004             # Douglas-Peucker tolerance
-SMOOTH_MM = 0.8                 # gaussian of the outlines
+FOAM_TOP_IN = 8.5               # top of the middle canvas's foam (foam and water: the lower ~40%)
+SEAM_EDGE_IN = 0.15             # the foam heights at a seam are read this far in from the frame edge
+CRESCENT = (0.85, 0.905, 0.46)  # bubble shading: inner outline scale, "smile" scale, smile raised by x half height
+CRESCENT_MIN_IN2 = 1.0          # bubbles smaller than this get no shading crescent
+CRESCENT_EDGE = 0.25            # nor bubbles with more than this share of their outline on the frame edge
 
-STAR_W_IN = 6.5                 # the middle star's width
-MIN_STAR_TOP_IN = 0.75          # a star never comes closer to the top than this (it shrinks instead)
-STAR_CLEAR_IN = 0.3             # sky between a star and the foam: the star is lowered until this is left
-FOAM_TOP_IN = 8.5               # top of the middle bubble (foam and water: the lower ~40% of the canvas)
-
-# paints (sRGB)
 RM = RASTER_MARGIN_IN
 SHEET_W_IN, SHEET_H_IN = PAGE_W_IN + 2 * SHEET_MARGIN_IN, PAGE_H_IN + 2 * SHEET_MARGIN_IN
+CANVASES = ("left", "middle", "right")
 
-SKY, WATER, STAR, WHITE, ACCENT = range(5)
+SKY, WATER, STAR, WHITE, ACCENT = T.SKY, T.WATER, T.STAR, T.WHITE, T.ACCENT
 NAMES = ["sky", "water", "star", "white", "accent"]
 PAINT = {SKY: "#86CEFD", WATER: "#F994B4", STAR: "#FDC1D2", WHITE: "#FEFEFE", ACCENT: "#86CEFD"}
 PAINT_NAMES = {SKY: "baby blue", WATER: "dark pink", STAR: "pale pink", WHITE: "white"}
@@ -89,7 +84,7 @@ def hexrgb(h):
     return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
 
 
-# ---------------------------------------------------------------- colours
+# ---------------------------------------------------------------- the mockup's colours (report only)
 
 def colour_clusters(rgb, k=6, sample=200000, seed=1):
     """k-means colour clusters of the picture: [(hex, fraction)], most common first."""
@@ -105,8 +100,7 @@ def colour_clusters(rgb, k=6, sample=200000, seed=1):
 
 
 def match_clusters(clusters):
-    """Which cluster is which paint: {role: hex}, role in NAMES + 'cream'.
-    Each reference colour takes its nearest cluster (cream: the gaps)."""
+    """Which cluster is which paint: {role: hex}, role in NAMES + 'cream'."""
     refs = dict(REF)
     refs["cream"] = CREAM
     out = {}
@@ -118,46 +112,11 @@ def match_clusters(clusters):
     return out
 
 
-def classify(rgb, centres):
-    """Label image: nearest of the centres {label: (r,g,b)}; label -1 is the cream gap."""
-    labs = sorted(centres)
-    C = np.array([centres[k] for k in labs], float)
-    d = ((rgb[:, :, None, :].astype(float) - C[None, None]) ** 2).sum(-1)
-    return np.array(labs)[d.argmin(-1)]
-
-
-def mode_filter(lab, labels, size=5):
-    """Each pixel takes the most common label around it (drops the 1-2 px outlines)."""
-    best, out = None, np.zeros(lab.shape, int)
-    for k in labels:
-        s = cv2.blur((lab == k).astype(np.float32), (size, size))
-        if best is None:
-            best, out[:] = s, k
-        else:
-            m = s > best
-            out[m], best = k, np.maximum(best, s)
-    return out
-
-
-def panels(lab, cream=-1):
-    """The three canvas boxes (x0, y0, x1, y1) in px, from the cream gaps."""
-    nc = lab != cream
-    cols = nc.mean(axis=0) > 0.5
-    rows = nc.mean(axis=1) > 0.5
-    runs = []
-    x = 0
-    while x < len(cols):
-        if cols[x]:
-            s = x
-            while x < len(cols) and cols[x]:
-                x += 1
-            if x - s > 20:
-                runs.append((s, x))
-        x += 1
-    ys = np.nonzero(rows)[0]
-    if len(runs) != 3 or not len(ys):
-        raise ValueError(f"expected three canvases side by side with cream gaps, found {len(runs)}")
-    return [(a, int(ys[0]), b, int(ys[-1]) + 1) for a, b in runs]
+def mockup_palette(mockup):
+    """{'clusters': [(hex, share)], 'roles': {role: hex}} of a flat-colour mockup (path or RGB array)."""
+    rgb = np.array(Image.open(mockup).convert("RGB")) if not isinstance(mockup, np.ndarray) else mockup
+    clusters = colour_clusters(rgb)
+    return {"clusters": clusters, "roles": match_clusters(clusters)}
 
 
 # ---------------------------------------------------------------- geometry
@@ -179,214 +138,8 @@ def dilate(mask, d_mm):
     return cv2.dilate(mask.astype(np.uint8), disc_kernel(2 * d_mm * PX_MM)).astype(bool)
 
 
-def ellipse_mask(shape, cx, cy, a, b, ang_deg=0.0, res=RES):
-    h, w = shape
-    yy, xx = np.mgrid[0:h, 0:w]
-    X = (xx + 0.5) / res - RM - cx           # canvas inches
-    Y = (yy + 0.5) / res - RM - cy
-    t = math.radians(ang_deg)
-    u = X * math.cos(t) + Y * math.sin(t)
-    v = -X * math.sin(t) + Y * math.cos(t)
-    return (u / a) ** 2 + (v / b) ** 2 <= 1.0
-
-
-@dataclass
-class Bubble:
-    cx: float
-    cy: float
-    a: float          # half width (in)
-    b: float          # half height
-    ang: float = 0.0  # degrees, y down: negative tilts the right side up
-    z: int = 0        # higher is in front
-
-    def chord_at_x(self, x):
-        """(y_top, y_bottom) of the bubble's edge on the vertical line x, or None."""
-        t = math.radians(self.ang)
-        c, s = math.cos(t), math.sin(t)
-        X = x - self.cx
-        # (X c + Y s)^2/a^2 + (-X s + Y c)^2/b^2 = 1, quadratic in Y
-        A = s * s / self.a ** 2 + c * c / self.b ** 2
-        B = 2 * X * c * s / self.a ** 2 - 2 * X * s * c / self.b ** 2
-        C = X * X * c * c / self.a ** 2 + X * X * s * s / self.b ** 2 - 1
-        D = B * B - 4 * A * C
-        if D < 0:
-            return None
-        r = math.sqrt(D)
-        return (self.cy + (-B - r) / (2 * A), self.cy + (-B + r) / (2 * A))
-
-    def masks(self, shape):
-        """(bubble, shading crescent) masks.  The crescent is the inner part
-        (the bubble shrunk to 85%) below a smile: an ellipse 0.9 the size,
-        raised by 0.46 of the height."""
-        full = ellipse_mask(shape, self.cx, self.cy, self.a, self.b, self.ang)
-        inner = ellipse_mask(shape, self.cx, self.cy, 0.85 * self.a, 0.85 * self.b, self.ang)
-        t = math.radians(self.ang)
-        up = 0.46 * self.b
-        sx, sy = self.cx + up * math.sin(t), self.cy - up * math.cos(t)
-        smile = ellipse_mask(shape, sx, sy, 0.905 * self.a, 0.905 * self.b, self.ang)
-        return full, inner & ~smile
-
-
-@dataclass
-class Design:
-    """The recomposed layout (canvas inches).
-
-    The foam: equal bubbles (half axes bub_a x bub_b) every `pitch` along one
-    wave line across the three canvases, measured as if they touched (left
-    canvas x 0-11, middle 11-22, right 22-33).  The line is highest in the
-    middle (the middle bubble's top at foam_top) and drops by `drop` at the
-    outer edges (a parabola); each bubble tilts with the line.  A bubble on a
-    seam is drawn on both canvases, so the foam is continuous there."""
-    page_w: float = PAGE_W_IN
-    page_h: float = PAGE_H_IN
-    foam_top: float = FOAM_TOP_IN
-    star_w: float = STAR_W_IN
-    bub_a: float = 1.5
-    bub_b: float = 1.42
-    pitch: float = 2.9
-    drop: float = 0.6
-    side_water_shift: float = -1.4    # the side canvases' traced water moves up this much (in), so the
-                                      # picture's own (bigger, lower) side foam ends under the drawn bubbles
-
-    @property
-    def span(self):
-        return 3 * self.page_w
-
-    def line_y(self, X):
-        """Centre height of the bubbles at wave position X (0..33)."""
-        m = self.span / 2
-        return self.foam_top + self.bub_b + self.drop * ((X - m) / m) ** 2
-
-    def all_bubbles(self):
-        m = self.span / 2
-        n = int(m / self.pitch) + 2
-        out = []
-        for k in range(-n, n + 1):
-            X = m + k * self.pitch
-            slope = 2 * self.drop * (X - m) / m ** 2
-            out.append((k, X, Bubble(X, self.line_y(X), self.bub_a, self.bub_b,
-                                     math.degrees(math.atan(slope)), 100 - abs(k))))
-        return out
-
-    def bubbles(self, canvas):
-        """The bubbles of one canvas ('left', 'middle', 'right'), in its own inches."""
-        off = {"left": 0, "middle": 1, "right": 2}[canvas] * self.page_w
-        out = []
-        for _, X, b in self.all_bubbles():
-            x = X - off
-            if -RM - self.bub_a < x < self.page_w + RM + self.bub_a:
-                out.append(Bubble(x, b.cy, b.a, b.b, b.ang, b.z))
-        return out
-
-    def middle_bubbles(self):
-        return self.bubbles("middle")
-
-    def left_bubbles(self):
-        return self.bubbles("left")
-
-    def edge_chord(self, canvas, x):
-        """(top, bottom) of the foam on the vertical line x of a canvas."""
-        cs = [b.chord_at_x(x) for b in self.bubbles(canvas)]
-        cs = [c for c in cs if c]
-        return (min(c[0] for c in cs), max(c[1] for c in cs)) if cs else None
-
-    def seam(self):
-        """(y_top, y_bottom) of the foam at the middle canvas's left edge (= the left canvas's right edge)."""
-        return self.edge_chord("middle", 0.0)
-
-    def centre_bottom(self):
-        return self.line_y(self.span / 2) + self.bub_b
-
-
-def paint_foam(lab, bubbles, res=RES):
-    """Draw the bubbles into the label image, back to front, with a blue strip
-    where a bubble overlaps one behind it.  Returns the foam mask."""
-    shape = lab.shape
-    foam = np.zeros(shape, bool)
-    for bub in sorted(bubbles, key=lambda b: b.z):
-        full, cres = bub.masks(shape)
-        strip = dilate(full, STRIP_MM) & ~full & foam
-        lab[strip] = ACCENT
-        lab[full] = WHITE
-        lab[cres] = ACCENT
-        foam |= full
-    return foam
-
-
-# ---------------------------------------------------------------- recomposing
-
-@dataclass
-class VMap:
-    """Mockup row (px) -> page inches: linear (scale s) down to the knee, then
-    eased so the bottom ends at the page bottom with half the slope."""
-    y_ft: float
-    Y_ft: float
-    s: float
-    y_knee: float
-    page_h: float
-    ease: bool = True            # False: linear all the way (the canvas edge crops the bottom)
-
-    def __post_init__(self):
-        self.Y_knee = self.Y_ft + self.s * (self.y_knee - self.y_ft)
-        self.T = (self.page_h - self.Y_knee) / (0.75 * self.s)
-        self.q = self.s / (4 * self.T)
-        self.y_end = self.y_knee + self.T
-
-    def Y(self, y):
-        y = np.asarray(y, float)
-        lin = self.Y_ft + self.s * (y - self.y_ft)
-        if not self.ease:
-            return lin
-        t = np.clip(y - self.y_knee, 0, self.T)
-        eased = self.Y_knee + self.s * t - self.q * t * t
-        past = np.clip(y - self.y_end, 0, None) * (self.s - 2 * self.q * self.T)   # on at the end slope
-        return np.where(y <= self.y_knee, lin, eased + past)
-
-    def y(self, Y):
-        """Inverse (page inches -> mockup row)."""
-        ys = np.linspace(self.y_ft - 2000, self.y_end + 2000, 40000)
-        return np.interp(Y, self.Y(ys), ys)
-
-
-def warp_labels(lab, box, vmap, design, labels=(SKY, WATER, WHITE, ACCENT), res=RES, mirror=False, shift=0.0):
-    """The panel's labels on the page (H x W px at res), soft-resampled."""
-    x0, y0, x1, y1 = box
-    H, W = raster_shape(design, res)
-    sx = design.page_w / (x1 - x0)
-    X = (np.arange(W) + 0.5) / res - RM      # canvas inches
-    Y = (np.arange(H) + 0.5) / res - RM
-    mx = (x0 + X / sx - 0.5).astype(np.float32)
-    if mirror:
-        mx = (x1 - X / sx - 0.5).astype(np.float32)
-    my = (vmap.y(Y - shift) - 0.5).astype(np.float32)
-    # past the canvas's edges (the bleed): its edge column / bottom row carries on
-    mx = np.clip(mx, x0 + 1.5, x1 - 2.5)
-    my = np.clip(my, None, y1 - 6.5)
-    MX, MY = np.meshgrid(mx, my)
-    best = np.full((H, W), -1.0, np.float32)
-    out = np.zeros((H, W), np.int32)
-    for k in labels:
-        m = cv2.GaussianBlur((lab == k).astype(np.float32), (0, 0), 0.7)
-        r = cv2.remap(m, MX, MY, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
-        sel = r > best
-        out[sel], best = k, np.where(sel, r, best)
-    return out
-
-
-def star_polygon(lab, box):
-    """The star of a panel: the largest STAR piece's outline (px, panel coordinates)."""
-    x0, y0, x1, y1 = box
-    m = (lab[y0:y1, x0:x1] == STAR).astype(np.uint8)
-    cs, _ = cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
-    if not cs:
-        raise ValueError("no star found in a canvas")
-    c = max(cs, key=cv2.contourArea)[:, 0, :].astype(float)
-    return c
-
-
-def raster_shape(design=None, res=RES):
-    w, h = (design.page_w, design.page_h) if design else (PAGE_W_IN, PAGE_H_IN)
-    return int(round((h + 2 * RM) * res)), int(round((w + 2 * RM) * res))
+def raster_shape(res=RES):
+    return int(round((PAGE_H_IN + 2 * RM) * res)), int(round((PAGE_W_IN + 2 * RM) * res))
 
 
 def px(v_in, res=RES):
@@ -394,257 +147,237 @@ def px(v_in, res=RES):
     return int(round((v_in + RM) * res))
 
 
-def raster_poly(shape, pts_in, res=RES):
-    """Fill of a polygon given in canvas inches."""
+def fill_in(shape, polys_in, res=RES):
+    """Even-odd fill of closed polygons given in canvas inches."""
     m = np.zeros(shape, np.uint8)
-    cv2.fillPoly(m, [np.round((np.asarray(pts_in) + RM) * res * 8).astype(np.int32)], 1,
-                 lineType=cv2.LINE_8, shift=3)
+    for p in polys_in:
+        t = np.zeros(shape, np.uint8)
+        cv2.fillPoly(t, [np.round((np.asarray(p) + RM) * res * 8).astype(np.int32)], 1, shift=3)
+        m ^= t
     return m.astype(bool)
 
 
-def skeleton(m):
-    """One-pixel middle lines of a 0/1 mask (OpenCV contrib thinning, else morphological skeleton)."""
-    if hasattr(cv2, "ximgproc"):
-        return cv2.ximgproc.thinning(m.astype(np.uint8) * 255) > 0
-    k = cv2.getStructuringElement(cv2.MORPH_CROSS, (3, 3))
-    img, out = m.astype(np.uint8), np.zeros(m.shape, np.uint8)
-    while img.any():
-        er = cv2.erode(img, k)
-        out |= img & ~cv2.dilate(er, k)
-        img = er
-    return out > 0
+def poly_area(p):
+    x, y = np.asarray(p).T
+    return 0.5 * abs(np.dot(x, np.roll(y, 1)) - np.dot(y, np.roll(x, 1)))
 
 
-def thin_lines(white, min_mm=MIN_LINE_MM, res=RES):
-    """The white line pieces narrower than min_mm: (skeleton mask of the thin
-    parts, [(width_mm, length_mm, (x, y) in)]).  Width = twice the distance
-    to the edge along the skeleton."""
-    m = white.astype(np.uint8)
-    dist = cv2.distanceTransform(m, cv2.DIST_L2, 5)
-    skel = skeleton(m)
-    thin = skel & (2 * dist / PX_MM < min_mm)
-    n, comp, stats, cen = cv2.connectedComponentsWithStats(thin.astype(np.uint8), 8)
-    out = []
-    for i in range(1, n):
-        sel = comp == i
-        L = stats[i, cv2.CC_STAT_AREA] / PX_MM
-        if L < 8:
-            continue
-        out.append((2 * float(np.median(dist[sel])) / PX_MM, L, (cen[i][0] / res, cen[i][1] / res)))
-    return thin, out
+def poly_centroid(p):
+    x, y = np.asarray(p).T
+    x1, y1 = np.roll(x, -1), np.roll(y, -1)
+    c = x * y1 - x1 * y
+    a = c.sum() / 2
+    if abs(a) < 1e-12:
+        return np.array([x.mean(), y.mean()])
+    return np.array([((x + x1) * c).sum() / (6 * a), ((y + y1) * c).sum() / (6 * a)])
+
+
+# ---------------------------------------------------------------- layout
+
+@dataclass
+class Design:
+    page_w: float = PAGE_W_IN
+    page_h: float = PAGE_H_IN
+    foam_top: float = FOAM_TOP_IN     # the middle canvas's foam top, from the canvas top (in)
+    side: str = "auto"                # the side canvas that is traced ("left", "right", auto: the cleaner)
 
 
 @dataclass
 class Canvas:
     name: str
-    lab: np.ndarray                  # final labels (page px)
+    lab: np.ndarray                  # final labels (raster)
+    roles: np.ndarray                # face roles before lines/strips/crescents
     foam: np.ndarray
     star: np.ndarray
+    outlines: list                   # [(role, polygon in canvas inches)]: the smoothed traced outlines
+    y0: float                        # the frame row (in) at the canvas top
     notes: list = field(default_factory=list)
-    bubbles: list = field(default_factory=list)
 
 
-def compose(mockup, design=None, log=print):
-    """mockup path or RGB array -> (canvases {left, middle, right}, info)."""
-    design = design or Design()
-    rgb = np.array(Image.open(mockup).convert("RGB")) if not isinstance(mockup, np.ndarray) else mockup
-    clusters = colour_clusters(rgb)
-    roles = match_clusters(clusters)
-    centres = {NAMES.index(r): hexrgb(h) for r, h in roles.items() if r != "cream"}
-    centres[-1] = hexrgb(roles["cream"])
-    raw = classify(rgb, centres)
-    boxes = panels(raw)
-    # cream inside a canvas (edge lines) takes the nearest canvas colour
-    lab = mode_filter(raw, [-1, SKY, WATER, STAR, WHITE, ACCENT])
-    info = {"clusters": clusters, "roles": roles, "boxes": boxes}
-    L, M, R = boxes
-    mid_w = M[2] - M[0]
-    s = design.page_w / mid_w
-    # the middle foam top: first row (from the top) with a wide run of white
-    sub = lab[M[1]:M[3], M[0]:M[2]] == WHITE
-    rows = np.nonzero(sub.sum(axis=1) > 0.04 * mid_w)[0]
-    y_top = M[1] + int(rows[0])
-    # the picture's middle bubble: its width a radius below its top; its bottom
-    # (top + width) is put at the bottom of the drawn middle bubble, so the
-    # water lines start under the new foam
-    cx = (M[2] - M[0]) // 2
-    # circle through the top of the bubble: half width h at depth d -> R = (h^2 + d^2) / 2d
-    # (only the first rows: lower down the run joins the neighbours)
-    est = []
-    for dd in range(4, max(5, int(0.045 * mid_w))):
-        r = int(rows[0]) + dd
-        run = sub[r]
-        if not run[cx]:
-            continue
-        a = b = cx
-        while a > 0 and run[a - 1]:
-            a -= 1
-        while b < len(run) - 1 and run[b + 1]:
-            b += 1
-        h = (b - a + 1) / 2
-        est.append((h * h + dd * dd) / (2 * dd))
-    width = 2 * float(np.median(est))
-    y_bot = y_top + width
-    # better, when the picture has it: the bubble's white ring under its shading
-    # crescent (white, accent, white down the middle column): the ring's bottom
-    col = lab[y_top:M[3], M[0] + cx]
-    runs, r0 = [], 0
-    for i in range(1, len(col) + 1):
-        if i == len(col) or col[i] != col[r0]:
-            runs.append((int(col[r0]), r0, i))
-            r0 = i
-    seq = [(k, a0, a1) for k, a0, a1 in runs if a1 - a0 >= 2]
-    if len(seq) >= 3 and [t[0] for t in seq[:3]] == [WHITE, ACCENT, WHITE] \
-            and abs(seq[2][2] - width) < 0.15 * width:       # (not a water line running on below)
-        y_bot = y_top + seq[2][2]
-    vmap = VMap(y_ft=y_bot, Y_ft=design.centre_bottom(), s=s, y_knee=y_bot, page_h=design.page_h, ease=False)
-    y_end = float(vmap.y(design.page_h))
-    info["vmap"] = {"foam_top_px": y_top, "foam_bottom_px": y_bot, "end_px": round(y_end, 1),
-                    "cropped_px": round(M[3] - y_end, 1),
-                    "water_kept_in": round(design.page_h - design.centre_bottom(), 2),
-                    "scale_in_per_px": round(s, 5)}
-    water_lab = lab.copy()
-    water_lab[(water_lab == STAR) | (water_lab == -1)] = SKY
-    for x0, y0, x1, y1 in boxes:      # below a canvas: its last clean row, for the warp's overshoot
-        water_lab[y1 - 4:, x0:x1] = water_lab[y1 - 5, x0:x1]
-
-    # stars: one scale for all, the middle one design.star_w wide
-    polys = [star_polygon(lab, b) for b in boxes]
-    k = design.star_w / (polys[1][:, 0].max() - polys[1][:, 0].min())
-    info["star_scale_in_per_px"] = k
-
-    out = {}
-    for name, box, poly, mirror in (("left", L, polys[0], False), ("middle", M, polys[1], False)):
-        wl = warp_labels(water_lab, box, vmap, design, shift=0.0 if name == "middle" else design.side_water_shift)
-        if name == "middle":       # symmetric: the left half mirrored
-            half = wl.shape[1] // 2
-            wl[:, wl.shape[1] - half:] = wl[:, :half][:, ::-1]
-        bubbles = design.bubbles(name)
-        cv = finish_canvas(name, wl, bubbles, poly, box, k, design, s)
-        out[name] = cv
-    # right = left mirrored
-    lc = out["left"]
-    out["right"] = Canvas("right", lc.lab[:, ::-1].copy(), lc.foam[:, ::-1].copy(), lc.star[:, ::-1].copy(),
-                          ["mirror of the left canvas"],
-                          [Bubble(design.page_w - b.cx, b.cy, b.a, b.b, -b.ang, b.z) for b in lc.bubbles])
-    x0_, y0_, x1_, y1_ = lc.star_box
-    out["right"].star_box = (design.page_w - x1_, y0_, design.page_w - x0_, y1_)
-    info["seam_in"] = design.seam()
-    info["outer_edge_in"] = design.edge_chord("left", 0.0)
-    info["bubbles"] = {n: len([b for b in design.bubbles(n) if -b.a < b.cx < design.page_w + b.a])
-                       for n in ("left", "middle")}
-    info["mirror_iou"] = mirror_iou(lab, L, R)
-    return out, info
+def foam_top(frame):
+    ys = [p[:, 1].min() for i, ps in frame.polys.items() if frame.roles[i] == WHITE for p in ps]
+    if not ys:
+        raise ValueError(f"no foam found in the {frame.name} drawing")
+    return float(min(ys))
 
 
-def edge_span(foam, x_in):
-    """(top, bottom) of the foam in the pixel column at canvas x (inches), canvas inches."""
-    col = min(px(x_in), foam.shape[1] - 1)
-    if x_in >= PAGE_W_IN - 1e-9:
-        col = px(x_in) - 1
-    ys = np.nonzero(foam[:, col])[0]
-    if not len(ys):
-        return None
-    return (ys[0] / RES - RM, (ys[-1] + 1) / RES - RM)
-
-
-def mirror_iou(lab, L, R):
-    """How close the right canvas of the picture is to the mirrored left one (IoU of the non-sky)."""
-    a = lab[L[1]:L[3], L[0]:L[2]] != SKY
-    b = lab[R[1]:R[3], R[0]:R[2]] != SKY
-    h, w = min(a.shape[0], b.shape[0]), min(a.shape[1], b.shape[1])
-    a, b = a[:h, :w], cv2.resize(b[:, ::-1].astype(np.uint8), (w, h), interpolation=cv2.INTER_NEAREST)[:h, :w] > 0
-    return float((a & b).sum() / max((a | b).sum(), 1))
-
-
-def finish_canvas(name, wl, bubbles, poly, box, k, design, s):
-    shape = wl.shape
-    notes = []
-    lab = wl.copy()
-    # foam replaces the picture's foam: above the new foam's lower edge it is sky
-    foam_only = np.zeros(shape, bool)
-    for b in bubbles:
-        foam_only |= ellipse_mask(shape, b.cx, b.cy, b.a, b.b, b.ang)
-    rows = np.arange(shape[0])[:, None]
-    has = foam_only.any(axis=0)
-    low = np.where(has, shape[0] - 1 - np.argmax(foam_only[::-1], axis=0), -1)
-    lab[(rows <= low[None, :]) & ~foam_only] = SKY
-    # anything still white/accent above the water that touches only sky: drop it
-    lab[:px(design.foam_top) - 2] = SKY
-
-    # white specks and slivers in the water (highlights in the picture) take the colour around them
-    white = (lab == WHITE) & ~foam_only
-    # glints: white mostly surrounded by the accent band
-    acc = cv2.blur((lab == ACCENT).astype(np.float32), (int(5 * PX_MM) | 1,) * 2)
-    pink = cv2.blur((lab == WATER).astype(np.float32), (int(5 * PX_MM) | 1,) * 2)
-    sliver = white & ((acc > 0.6) | ((acc > 0.25) & (pink < 0.12)))
-    white &= ~sliver
-    if sliver.any():
-        other = np.where(sliver, -1, lab)
-        lab[sliver] = mode_filter(other, [WATER, ACCENT], size=int(3 * PX_MM) | 1)[sliver]
-    n, comp, stats, _ = cv2.connectedComponentsWithStats(white.astype(np.uint8), 8)
-    small = np.isin(comp, [i for i in range(1, n) if stats[i, cv2.CC_STAT_AREA] < SPECK_MM2 * PX_MM ** 2])
-    if small.any():
-        other = np.where(small, -1, lab)
-        lab[small] = mode_filter(other, [WATER, ACCENT], size=int(3 * PX_MM) | 1)[small]
-        notes.append(f"{int((stats[1:, cv2.CC_STAT_AREA] < SPECK_MM2 * PX_MM ** 2).sum())} white specks in the "
-                     "water dropped")
-
-    # water lines: at least MIN_LINE_MM wide (a disc of that size rolled along each thin line)
-    white = (lab == WHITE) & ~foam_only
-    thin, pieces = thin_lines(white)
-    pieces = [(w, L, (x - RM, y - RM)) for w, L, (x, y) in pieces]     # canvas inches
-    pieces = [p for p in pieces if p[2][1] > design.foam_top]
-    if pieces:
-        grow = cv2.dilate(thin.astype(np.uint8), disc_kernel(MIN_LINE_MM * PX_MM + 1)).astype(bool)
-        lab[grow & ~foam_only & ((lab == WATER) | (lab == ACCENT))] = WHITE
-        notes.append(f"{len(pieces)} water line pieces {min(p[0] for p in pieces):.1f}-"
-                     f"{max(p[0] for p in pieces):.1f} mm wide in the picture, widened to {MIN_LINE_MM:g} mm")
-    info_widths = pieces
-
-    # foam
-    foam = paint_foam(lab, bubbles)
-
-    # star: placed at one scale, then lowered until it nearly rides the foam
-    P = poly - poly.min(axis=0)
-    sw = P[:, 0].max() * k
-    if name == "middle":
-        cx = design.page_w / 2
+def plan_layout(frames, design):
+    """Which side is traced, the window of each canvas (y0 = frame inches at the canvas top) and the seams."""
+    F = dict(zip(CANVASES, frames))
+    dev = {n: T.deviation(F[n]) for n in CANVASES}
+    if design.side in ("left", "right"):
+        side = design.side
     else:
-        cx = (poly[:, 0].min() + poly[:, 0].max()) / 2 * design.page_w / (box[2] - box[0])
-    pts = P * k + [cx - sw / 2, MIN_STAR_TOP_IN]
-    star = raster_poly(shape, pts)
-    clear = dilate(foam, STAR_CLEAR_IN * 25.4)
-    shrunk = 0
-    while (star & clear).any() and shrunk < 30:      # too big for the sky: a little smaller
-        c = np.array([pts[:, 0].mean(), pts[:, 1].min()])
-        pts = c + (pts - c) * 0.98
-        shrunk += 1
-        star = raster_poly(shape, pts)
-    if shrunk:
-        notes.append(f"star made {100 * (1 - 0.98 ** shrunk):.0f}% smaller to keep {STAR_CLEAR_IN} in of sky "
-                     "above the foam")
-    while True:
-        nxt = raster_poly(shape, pts + [0, 0.02])
-        if (nxt & clear).any() or pts[:, 1].max() + 0.02 > design.page_h:
-            break
-        pts, star = pts + [0, 0.02], nxt
-    notes.append(f"star top {pts[:, 1].min():.2f} in from the top, {pts[:, 0].max() - pts[:, 0].min():.2f} in wide, "
-                 f"{STAR_CLEAR_IN} in above the foam")
-    star = smooth_bool(star)
-    lab[star] = STAR
-    cv = Canvas(name, lab, foam, star, notes, bubbles)
-    cv.star_box = (pts[:, 0].min(), pts[:, 1].min(), pts[:, 0].max(), pts[:, 1].max())
-    cv.thin_lines = info_widths
+        side = min(("left", "right"), key=lambda n: (round(dev[n]["p99"], 2), n != "left"))
+    mid, sf = F["middle"], F[side]
+    y0m = foam_top(mid) - design.foam_top
+    e = SEAM_EDGE_IN
+    inner = sf.w_in - e if side == "left" else e
+    s = T.seam_span(sf, inner)
+    mL, mR = T.seam_span(mid, e), T.seam_span(mid, mid.w_in - e)
+    if not (s and mL and mR):
+        raise ValueError("the foam does not reach the canvas edges at the seams")
+    diffs = [s[0] - mL[0], s[1] - mL[1], s[0] - mR[0], s[1] - mR[1]]
+    nudge = float(np.mean(diffs))
+    y0s = y0m + nudge
+    seams = {
+        "middle_left_edge_in": [round(mL[0] - y0m, 2), round(mL[1] - y0m, 2)],
+        "middle_right_edge_in": [round(mR[0] - y0m, 2), round(mR[1] - y0m, 2)],
+        "side_inner_edge_in": [round(s[0] - y0s, 2), round(s[1] - y0s, 2)],
+        "residual_in": [round(d - nudge, 2) for d in diffs],
+    }
+    on_canvas = {n: {k: round(v, 2) for k, v in T.deviation(F[n], rows=(y0 - BLEED_IN, y0 + design.page_h + BLEED_IN)).items()}
+                 for n, y0 in (("middle", y0m), (side, y0s))}
+    return {"side": side, "mirror": "right" if side == "left" else "left", "y0": {"middle": y0m, "side": y0s},
+            "nudge_in": nudge, "seams": seams, "deviation_mm": {n: {k: round(v, 2) for k, v in d.items()}
+                                                                 for n, d in dev.items()},
+            "deviation_on_canvas_mm": on_canvas,
+            "junk": {n: round(F[n].junk, 1) for n in CANVASES}}
+
+
+# ---------------------------------------------------------------- one canvas from its traced frame
+
+def face_raster(frame, y0, shape, res=RES):
+    """Face id per raster pixel: the smoothed face outlines filled biggest first (frame inches -> canvas),
+    gaps to the nearest face, the frame's edge columns carried on into the bleed."""
+    H, W = shape
+    wf = int(round(frame.w_in * res))
+    ids = np.zeros((H, wf), np.int32)
+    order = sorted(frame.polys, key=lambda i: -sum(poly_area(p) for p in frame.polys[i]))
+    for i in order:
+        for p in frame.polys[i]:
+            q = (p - [0.0, y0 - RM]) * res * 8
+            cv2.fillPoly(ids, [np.round(q).astype(np.int32)], int(i), shift=3)
+    gap = ids == 0
+    if gap.any():
+        _, lbl = cv2.distanceTransformWithLabels(gap.astype(np.uint8), cv2.DIST_L2, 5,
+                                                 labelType=cv2.DIST_LABEL_PIXEL)
+        idx = np.zeros(lbl.max() + 1, np.int32)
+        idx[lbl[~gap]] = ids[~gap]
+        ids = np.where(gap, idx[lbl], ids)
+    pad = (W - wf) // 2
+    return np.pad(ids, ((0, 0), (pad, W - wf - pad)), mode="edge")
+
+
+def boundary_masks(ids, lut):
+    """(white line centre, blue strip centre) masks: pixels on a boundary between two faces whose pencil line
+    is a white line in the water (water/accent with water/accent/foam) or a strip (foam with foam)."""
+    white = np.zeros(ids.shape, bool)
+    strip = np.zeros(ids.shape, bool)
+    wet = lambda r: (r == WATER) | (r == ACCENT)
+    for sa, sb in (((slice(None), slice(None, -1)), (slice(None), slice(1, None))),
+                   ((slice(None, -1), slice(None)), (slice(1, None), slice(None)))):
+        A, B = ids[sa], ids[sb]
+        d = A != B
+        ra, rb = lut[A], lut[B]
+        w = d & ((wet(ra) & (wet(rb) | (rb == WHITE))) | (wet(rb) & (ra == WHITE)))
+        s = d & (ra == WHITE) & (rb == WHITE)
+        white[sa] |= w
+        white[sb] |= w
+        strip[sa] |= s
+        strip[sb] |= s
+    return white, strip
+
+
+def build_canvas(name, frame, y0, design):
+    shape = raster_shape()
+    ids = face_raster(frame, y0, shape)
+    lut = np.zeros(max(frame.roles) + 1, np.int32)
+    for i, r in frame.roles.items():
+        lut[i] = r
+    roles = lut[ids]
+    lab = roles.copy()
+    notes = []
+    wline, sline = boundary_masks(ids, lut)
+    band = cv2.dilate(wline.astype(np.uint8), disc_kernel((MIN_LINE_MM + 0.4) * PX_MM)).astype(bool)   # (smoothing eats ~0.2 mm)
+    lab[band & (roles != SKY) & (roles != STAR)] = WHITE
+    strip = cv2.dilate(sline.astype(np.uint8), disc_kernel(STRIP_MM * PX_MM - 1)).astype(bool)
+    lab[strip & (roles == WHITE)] = ACCENT
+    # shading crescents in the whole bubbles (the mockup's shading, laid in the traced bubble outline)
+    k_in, k_smile, up = CRESCENT
+    ncres = 0
+    for i, ps in frame.polys.items():
+        if frame.roles[i] != WHITE or not ps:
+            continue
+        P = max(ps, key=poly_area)
+        on_edge = float(np.mean((P[:, 0] < 0.05) | (P[:, 0] > frame.w_in - 0.05)))
+        if poly_area(P) < CRESCENT_MIN_IN2 or on_edge > CRESCENT_EDGE:     # cut off by the edge: no crescent
+            continue
+        c = poly_centroid(P)
+        hh = (P[:, 1].max() - P[:, 1].min()) / 2
+        inner = c + (P - c) * k_in - [0.0, y0]
+        smile = c + (P - c) * k_smile - [0.0, up * hh + y0]
+        cres = fill_in(shape, [inner]) & ~fill_in(shape, [smile]) & (ids == i) & (lab == WHITE)
+        cres = opening(cres, MIN_WINDOW_MM)
+        n, comp, st, _ = cv2.connectedComponentsWithStats(cres.astype(np.uint8), 8)
+        if n > 2:                                   # one crescent: the horns' crumbs go
+            cres = comp == 1 + int(np.argmax(st[1:, cv2.CC_STAT_AREA]))
+        if cres.any():
+            lab[cres] = ACCENT
+            ncres += 1
+    if ncres:
+        notes.append(f"{ncres} bubbles with a shading crescent")
+    outlines = [(frame.roles[i], p - [0.0, y0]) for i, ps in frame.polys.items() for p in ps]
+    cv = Canvas(name, lab, roles, roles == WHITE, roles == STAR, outlines, y0, notes)
+    cv.white_lines = wline          # the middle of every white line (for checks)
+    star = cv.star
+    if star.any():
+        d = cv2.distanceTransform((~star).astype(np.uint8), cv2.DIST_L2, 5)
+        foam_px = (lab == WHITE) & ~star
+        gap = float(d[foam_px].min()) / PX_MM if foam_px.any() else float("inf")
+        ys, xs = np.nonzero(star)
+        cv.star_box = (xs.min() / RES - RM, ys.min() / RES - RM, (xs.max() + 1) / RES - RM, (ys.max() + 1) / RES - RM)
+        notes.append(f"star {cv.star_box[2] - cv.star_box[0]:.2f} x {cv.star_box[3] - cv.star_box[1]:.2f} in, "
+                     f"top {cv.star_box[1]:.2f} in from the canvas top, {gap:.0f} mm above the foam (as drawn)")
     return cv
 
 
-def smooth_bool(mask, sigma_mm=SMOOTH_MM):
-    from .trace import smooth_mask
-    return smooth_mask(mask.astype(np.uint8), sigma_mm, px_per_mm=PX_MM).astype(bool)
+def mirror_canvas(cv, name, design):
+    m = Canvas(name, cv.lab[:, ::-1].copy(), cv.roles[:, ::-1].copy(), cv.foam[:, ::-1].copy(),
+               cv.star[:, ::-1].copy(), [(r, np.c_[design.page_w - p[:, 0], p[:, 1]]) for r, p in cv.outlines],
+               cv.y0, [f"mirror of the {cv.name} canvas"])
+    m.white_lines = cv.white_lines[:, ::-1].copy()
+    if hasattr(cv, "star_box"):
+        x0, y0, x1, y1 = cv.star_box
+        m.star_box = (design.page_w - x1, y0, design.page_w - x0, y1)
+    return m
+
+
+def load_gray(drawing):
+    if isinstance(drawing, np.ndarray):
+        a = drawing
+        return cv2.cvtColor(a, cv2.COLOR_RGB2GRAY) if a.ndim == 3 else a
+    return np.array(Image.open(drawing).convert("L"))
+
+
+def compose(drawing, design=None, mockup=None, log=print):
+    """drawing (photo path or array) -> ({left, middle, right: Canvas}, info)."""
+    design = design or Design()
+    frames = T.trace_drawing(load_gray(drawing))
+    F = dict(zip(CANVASES, frames))
+    lay = plan_layout(frames, design)
+    side, other = lay["side"], lay["mirror"]
+    out = {"middle": build_canvas("middle", F["middle"], lay["y0"]["middle"], design),
+           side: build_canvas(side, F[side], lay["y0"]["side"], design)}
+    out[other] = mirror_canvas(out[side], other, design)
+    info = dict(lay)
+    info["frames"] = frames
+    info["roles"] = {n: {T.ROLE_NAMES[r]: sum(1 for v in F[n].roles.values() if v == r) for r in T.ROLE_NAMES}
+                     for n in CANVASES}
+    info["frame_h_in"] = {n: round(F[n].h_in, 2) for n in CANVASES}
+    info["foam_top_in"] = {"middle": round(foam_top(F["middle"]) - lay["y0"]["middle"], 2),
+                           side: round(foam_top(F[side]) - lay["y0"]["side"], 2)}
+    if mockup is not None:
+        info["mockup"] = mockup_palette(mockup)
+    return out, info
 
 
 # ---------------------------------------------------------------- stencils
+
+def smooth_bool(mask, sigma_mm=0.8):
+    from .trace import smooth_mask
+    return smooth_mask(mask.astype(np.uint8), sigma_mm, px_per_mm=PX_MM).astype(bool)
+
 
 def inner_rect(shape, res=RES):
     """Where windows may be: the canvas plus BLEED_IN all round (raster mask)."""
@@ -673,7 +406,7 @@ def stencil_windows(cv):
     notes = []
     water = lab == WATER
     white = lab == WHITE
-    # pink slivers too thin to cut go to the white when white is next to them
+    # pink slivers too thin to cut (the tips of the wedges between lines) go to the white next to them
     keep = opening(water, MIN_WINDOW_MM + 0.2)
     lost = water & ~keep
     if lost.any():
@@ -696,7 +429,6 @@ def stencil_windows(cv):
 def clean_window(m):
     m = smooth_bool(m, 0.5) & inner_rect(m.shape)
     m = opening(m, MIN_WINDOW_MM + 0.2)
-    # drop crumbs
     n, comp, stats, _ = cv2.connectedComponentsWithStats(m.astype(np.uint8), 8)
     for i in range(1, n):
         if stats[i, cv2.CC_STAT_AREA] < CRUMB_MM2 * PX_MM ** 2:
@@ -799,6 +531,35 @@ def thin_area_mm2(mask, d_mm=MIN_WINDOW_MM):
             for i in range(1, n)]
 
 
+def mirror_svg(text):
+    g = svg_groups(text)
+    wins = [[(SHEET_W_IN - x, y) for x, y in p[::-1]] for p in g["windows"]]
+    return cut_svg(wins, "mirrored")
+
+
+def count_islands(paths):
+    """Paths inside another path (vinyl islands inside a window)."""
+    n = 0
+    for i, p in enumerate(paths):
+        x, y = p[0]
+        for j, q in enumerate(paths):
+            if i != j and point_in(q, x, y):
+                n += 1
+                break
+    return n
+
+
+def point_in(poly, x, y):
+    inside = False
+    n = len(poly)
+    for i in range(n):
+        x1, y1 = poly[i]
+        x2, y2 = poly[(i + 1) % n]
+        if (y1 > y) != (y2 > y) and x < x1 + (y - y1) * (x2 - x1) / (y2 - y1):
+            inside = not inside
+    return inside
+
+
 # ---------------------------------------------------------------- pictures
 
 def colour_image(lab, accent=None):
@@ -809,13 +570,6 @@ def colour_image(lab, accent=None):
     for k, h in pal.items():
         img[lab == k] = hexrgb(h)
     return img
-
-
-def render_canvas(cv, scale=0.5, accent=None):
-    """The finished canvas (from the cut windows, cropped to the canvas)."""
-    img = Image.fromarray(crop_canvas(colour_image(state_after(cv, 3), accent)))
-    w, h = img.size
-    return img.resize((int(w * scale), int(h * scale)), Image.LANCZOS)
 
 
 LAYERS = [(1, "water", WATER), (2, "stars", STAR), (3, "foam", WHITE)]
@@ -830,10 +584,43 @@ def state_after(cv, step):
     return lab
 
 
+def render_canvas(cv, scale=0.5, accent=None):
+    """The finished canvas (from the cut windows, cropped to the canvas)."""
+    img = Image.fromarray(crop_canvas(colour_image(state_after(cv, 3), accent)))
+    w, h = img.size
+    return img.resize((int(w * scale), int(h * scale)), Image.LANCZOS)
+
+
+def overlay_picture(cv, frame, mirrored=False, ppi=60):
+    """The pencil drawing (this canvas's window of its frame) with the traced, smoothed outlines in red.
+    For the mirrored canvas: its own drawing under the mirrored outlines of the traced side."""
+    from crafts.common import font
+    D = frame.dark
+    W, H = int(PAGE_W_IN * ppi), int(PAGE_H_IN * ppi)
+    k = ppi / T.R
+    M = np.float32([[k, 0, 0], [0, k, -cv.y0 * ppi]])
+    g = cv2.warpAffine(255 - np.clip(D * 3, 0, 255).astype(np.uint8), M, (W, H), flags=cv2.INTER_AREA,
+                       borderValue=255)
+    g = (150 + g.astype(np.float32) * 105 / 255).astype(np.uint8)       # the pencil, a little faded
+    img = cv2.cvtColor(g, cv2.COLOR_GRAY2RGB)
+    for _, p in cv.outlines:
+        q = np.round(p * ppi * 4).astype(np.int32)
+        cv2.polylines(img, [q], True, (220, 0, 0), 2, cv2.LINE_AA, shift=2)
+    pad, top = 16, 46
+    out = Image.new("RGB", (W + 2 * pad, H + top + pad), "white")
+    out.paste(Image.fromarray(img), (pad, top))
+    d = ImageDraw.Draw(out)
+    t = (f"{cv.name.title()}: red = the traced, smoothed outlines on your drawing" if not mirrored else
+         f"{cv.name.title()}: red = the mirrored traced outlines on your {cv.name} drawing")
+    d.text((pad, 8), t, font=font("sans", 15), fill=(30, 30, 30))
+    d.text((pad, 26), f"canvas window: frame rows {cv.y0:.2f}-{cv.y0 + PAGE_H_IN:.2f} in", font=font("sans", 13),
+           fill=(90, 90, 90))
+    return out
+
+
 def stencil_preview(cv, step, scale=0.25):
-    """Two panels: the 12 x 15 in sheet laid on the canvas (vinyl, windows
-    showing the paint going on, cut lines red, the canvas edge dashed), and the
-    canvas after this step."""
+    """Two panels: the 12 x 15 in sheet laid on the canvas (vinyl, windows showing the paint going on, cut
+    lines red, the canvas edge dashed), and the canvas after this step."""
     from crafts.common import font
     colour = LAYERS[step - 1][2]
     win_mask = cv.win[step]
@@ -879,27 +666,33 @@ def stencil_preview(cv, step, scale=0.25):
     return out
 
 
-def triptych(canvases, gap_in=1.0, scale=0.25, seam=None, outer=None):
-    """The three canvases side by side, gap_in apart, with the foam heights at the edges marked."""
+def triptych(canvases, info, gap_in=1.0, scale=0.25):
+    """The three painted canvases side by side, gap_in apart, with the foam heights at the seams marked."""
     from crafts.common import font
-    ims = [Image.fromarray(crop_canvas(colour_image(state_after(canvases[n], 3)))) for n in ("left", "middle", "right")]
+    ims = [Image.fromarray(crop_canvas(colour_image(state_after(canvases[n], 3)))) for n in CANVASES]
     W, H = ims[0].size
     w, h = int(W * scale), int(H * scale)
     g = int(gap_in * RES * scale)
     pad = 30
-    out = Image.new("RGB", (3 * w + 2 * g + 2 * pad, h + 2 * pad + 30), "white")
+    out = Image.new("RGB", (3 * w + 2 * g + 2 * pad, h + 2 * pad + 50), "white")
     for i, im in enumerate(ims):
         out.paste(im.resize((w, h), Image.LANCZOS), (pad + i * (w + g), pad))
     d = ImageDraw.Draw(out)
     k = RES * scale
-    if seam:
-        for yv in seam:
-            y = pad + yv * k
-            d.line([(pad + w - 30, y), (pad + 2 * w + 2 * g + 30, y)], fill=(40, 40, 40), width=1)
-            d.text((pad + w + 2, y - 16), f"{yv:.2f} in", font=font("sans", 12), fill=(40, 40, 40))
-    d.text((pad, h + pad + 6), f"Foam continuity: the foam meets the same heights at the inner edges "
-           f"({seam[0]:.2f} in and {seam[1]:.2f} in from the top); canvases {gap_in:g} in apart.",
-           font=font("sans", 15), fill=(30, 30, 30))
+    s = info["seams"]
+    f12 = font("sans", 12)
+    for xs, mid, sid in ((pad + w, s["middle_left_edge_in"], s["side_inner_edge_in"]),
+                         (pad + 2 * w + g, s["middle_right_edge_in"], s["side_inner_edge_in"])):
+        left_vals, right_vals = (sid, mid) if xs == pad + w else (mid, sid)
+        for yv in left_vals:
+            d.line([(xs - 14, pad + yv * k), (xs, pad + yv * k)], fill=(30, 30, 30), width=2)
+        for yv in right_vals:
+            d.line([(xs + g, pad + yv * k), (xs + g + 14, pad + yv * k)], fill=(30, 30, 30), width=2)
+        d.text((xs + 3, pad + mid[0] * k - 14), f"{left_vals[0]:.2f}|{right_vals[0]:.2f}", font=f12, fill=(40, 40, 40))
+    d.text((pad, h + pad + 6), f"Foam at the seams (in from the top, side | middle): see the ticks. The {info['side']} "
+           f"canvas window is nudged {info['nudge_in']:+.2f} in against the middle's so they meet; the "
+           f"{info['mirror']} canvas is its mirror.", font=font("sans", 14), fill=(30, 30, 30))
+    d.text((pad, h + pad + 26), f"Canvases {gap_in:g} in apart.", font=font("sans", 14), fill=(30, 30, 30))
     return out
 
 
@@ -930,37 +723,39 @@ def stencil_steps(step, colour_name):
     ]
 
 
-def write_project(mockup, folder, name="Canvases: stars on waves", design=None, log=print):
-    """Compose, cut the stencils, and write the vinyl project into folder."""
+def write_project(drawing, folder, name="Canvases: stars on waves", design=None, mockup=None, log=print):
+    """Trace, compose, cut the stencils, and write the vinyl project into folder."""
     design = design or Design()
-    canvases, info = compose(mockup, design, log=log)
+    canvases, info = compose(drawing, design, mockup=mockup, log=log)
+    frames = dict(zip(CANVASES, info["frames"]))
+    side, other = info["side"], info["mirror"]
     folder = Path(folder)
     if folder.exists():
         shutil.rmtree(folder)
     (folder / "pages").mkdir(parents=True)
-    pages, report = [], {"canvases": {}}
-    left_svgs = {}
-    for cname in ("left", "middle", "right"):
+    report = {"canvases": {}}
+    svgs = {}
+    for cname in (side, "middle", other):
         cv = canvases[cname]
         cv.win, cv.paths, cv.svg = {}, {}, {}
-        wins, wnotes = ({}, []) if cname == "right" else stencil_windows(cv)
+        wins, wnotes = ({}, []) if cname == other else stencil_windows(cv)
         cv.notes += wnotes
         for num, lname, colour in LAYERS:
-            if cname == "right":
-                text = mirror_svg(left_svgs[lname])
+            if cname == other:
+                text = mirror_svg(svgs[(side, lname)])
                 paths = svg_groups(text)["windows"]
             else:
                 paths = mask_paths(wins[lname])
                 text = cut_svg(paths, f"{cname}-{num}-{lname}")
-                if cname == "left":
-                    left_svgs[lname] = text
+            svgs[(cname, lname)] = text
             cv.svg[num], cv.paths[num] = text, paths
             cv.win[num] = fill_paths(paths, cv.lab.shape)
-        report["canvases"][cname] = {
-            "notes": cv.notes,
-            "thin_lines": [{"width_mm": round(w, 1), "length_mm": round(L), "at_in": [round(x, 2), round(y, 2)]}
-                           for w, L, (x, y) in getattr(cv, "thin_lines", [])]}
+        report["canvases"][cname] = {"notes": cv.notes, "window_y0_in": round(cv.y0, 3)}
+    pages = []
+    for cname in CANVASES:
+        cv = canvases[cname]
         render_canvas(cv, 0.5).save(folder / f"canvas-{cname}.png")
+        overlay_picture(cv, frames[cname], mirrored=cname == other).save(folder / f"canvas-overlay-{cname}.png")
         for num, lname, colour in LAYERS:
             pid = f"{cname}-{num}-{lname}"
             d = folder / "pages" / pid
@@ -970,71 +765,49 @@ def write_project(mockup, folder, name="Canvases: stars on waves", design=None, 
             paths = cv.paths[num]
             islands = count_islands(paths)
             desc = (f"{cname.title()} canvas, stencil {num} of 3: {PAINT_NAMES[colour]} ({PAINT[colour]}). "
-                    f"{SHEET_W_IN:g} x {SHEET_H_IN:g} in sheet (canvas centred), {len(paths)} window outline{'s' if len(paths) != 1 else ''}"
+                    f"{SHEET_W_IN:g} x {SHEET_H_IN:g} in sheet (canvas centred), {len(paths)} window outline"
+                    f"{'s' if len(paths) != 1 else ''}"
                     + (f", {islands} islands (keep them: transfer tape)" if islands else "")
-                    + (". Mirror of the left canvas's stencil." if cname == "right" else "."))
+                    + (f". Mirror of the {side} canvas's stencil." if cname == other else "."))
             pages.append({"id": pid, "title": f"{cname.title()} {num}: {lname}", "description": desc,
                           "paper": "vinyl", "cut": f"pages/{pid}/cut.svg", "preview": f"pages/{pid}/preview.png",
                           "stickers": len(paths), "steps": stencil_steps(num, PAINT_NAMES[colour]),
                           "group": cname, "group_title": f"{cname.title()} canvas"})
-    triptych(canvases, seam=info["seam_in"]).save(folder / "canvas-foam-continuity.png")
+    triptych(canvases, info).save(folder / "canvas-foam-continuity.png")
     inst = instructions(canvases, info, design)
     inst[0].save(folder / "instructions.pdf", "PDF", resolution=150.0, save_all=True, append_images=inst[1:])
-    notes = notes_text(info, report, design)
+    notes = notes_text(info, report)
     job = {"name": name, "created": datetime.datetime.now().replace(microsecond=0).isoformat(),
            "page": f"{SHEET_W_IN:g}x{SHEET_H_IN:g}in", "labels": "none", "paper": "vinyl",
-           "description": ("Painting stencils for three 11 x 14 in canvases (portrait), cut from low-tack vinyl: "
-                           "base coat baby blue, then per canvas stencil 1 water (dark pink), 2 stars (pale pink), "
-                           "3 foam (white). instructions.pdf has the order, colours and alignment."),
+           "description": ("Painting stencils for three 11 x 14 in canvases (portrait), traced from the pencil "
+                           "drawing and cut from low-tack vinyl: base coat baby blue, then per canvas stencil 1 "
+                           "water (dark pink), 2 stars (pale pink), 3 foam (white). instructions.pdf has the "
+                           "order, colours and alignment."),
            "notes": notes, "instructions": "instructions.pdf", "preview": "canvas-foam-continuity.png",
            "steps": STEPS, "pages": pages}
     (folder / "job.json").write_text(json.dumps(job, indent=2) + "\n")
-    (folder / "report.json").write_text(json.dumps(
-        {"clusters": info["clusters"], "roles": info["roles"], "vmap": info["vmap"],
-         "seam_in": info["seam_in"], "outer_edge_in": info["outer_edge_in"], "bubbles": info["bubbles"],
-         "design": {k: v for k, v in vars(design).items()},
-         "mirror_iou": info["mirror_iou"], **report}, indent=2) + "\n")
+    rep = {k: v for k, v in info.items() if k != "frames"}
+    rep["design"] = dict(vars(design))
+    rep.update(report)
+    (folder / "report.json").write_text(json.dumps(rep, indent=2, default=float) + "\n")
     log(f"{folder}  ({len(pages)} pages)")
     return folder, canvases, info, report
 
 
-def mirror_svg(text):
-    g = svg_groups(text)
-    wins = [[(SHEET_W_IN - x, y) for x, y in p[::-1]] for p in g["windows"]]
-    return cut_svg(wins, "mirrored")
-
-
-def count_islands(paths):
-    """Paths inside another path (vinyl islands inside a window)."""
-    n = 0
-    for i, p in enumerate(paths):
-        x, y = p[0]
-        for j, q in enumerate(paths):
-            if i != j and point_in(q, x, y):
-                n += 1
-                break
-    return n
-
-
-def point_in(poly, x, y):
-    inside = False
-    n = len(poly)
-    for i in range(n):
-        x1, y1 = poly[i]
-        x2, y2 = poly[(i + 1) % n]
-        if (y1 > y) != (y2 > y) and x < x1 + (y - y1) * (x2 - x1) / (y2 - y1):
-            inside = not inside
-    return inside
-
-
-def notes_text(info, report, design):
-    t, b = info["seam_in"]
-    o = info["outer_edge_in"]
-    lines = [f"Foam: equal bubbles ({2 * design.bub_a:.1f} x {2 * design.bub_b:.1f} in) every {design.pitch:g} in "
-             "along one wave line across the three canvases. Foam at the inner edges (side canvas edge = middle "
-             f"canvas edge): top {t:.2f} in, bottom {b:.2f} in from the top of the canvas."]
-    if o:
-        lines.append(f"Foam at the outer edges of the side canvases: {o[0]:.2f}-{o[1]:.2f} in.")
+def notes_text(info, report):
+    s = info["seams"]
+    dv = info["deviation_on_canvas_mm"]
+    traced = [n for n in CANVASES if n != info["mirror"]]
+    lines = [f"Traced from the pencil drawing (frame width = 11 in); the {info['side']} canvas is traced and the "
+             f"{info['mirror']} canvas is its exact mirror.",
+             f"Smoothed outlines vs the middle of the pencil lines, on the canvases: 99% within "
+             + ", ".join(f"{n} {dv[n]['p99']:.1f} mm" for n in traced)
+             + "; largest " + ", ".join(f"{n} {dv[n]['max']:.1f} mm" for n in traced)
+             + " (where two strokes run together into one, at crescent and wedge tips), "
+             + ", ".join(f"{n} {dv[n]['max_away']:.1f} mm" for n in traced) + " away from those.",
+             f"Side canvas window nudged {info['nudge_in']:+.2f} in against the middle's so the foam meets at the "
+             f"seams: middle edges {s['middle_left_edge_in']} / {s['middle_right_edge_in']} in, side inner edge "
+             f"{s['side_inner_edge_in']} in (top, bottom from the canvas top)."]
     for c, r in report["canvases"].items():
         for n in r["notes"]:
             lines.append(f"{c}: {n}")
@@ -1050,11 +823,11 @@ def instructions(canvases, info, design):
     pages = []
     s = Sheet("Stars on waves: painting the three canvases",
               "Three 11 x 14 in canvases (portrait): three stars surfing a wave that crashes toward you. Paint a "
-              "base coat, then three vinyl stencils per canvas, in this order. The right canvas is the mirror of "
-              "the left one.")
+              f"base coat, then three vinyl stencils per canvas, in this order. The {info['mirror']} canvas is "
+              f"the mirror of the {info['side']} one.")
     tw = (W - 2 * M - 40) // 3
     row = Image.new("RGB", (W - 2 * M, int(tw * design.page_h / design.page_w) + 2), "white")
-    for i, n in enumerate(("left", "middle", "right")):
+    for i, n in enumerate(CANVASES):
         im = render_canvas(canvases[n], 1.0)
         im = im.resize((tw, int(tw * im.height / im.width)), Image.LANCZOS)
         row.paste(im, (i * (tw + 20), 0))
@@ -1066,14 +839,14 @@ def instructions(canvases, info, design):
     s.y += 30
     for k in (SKY, WATER, STAR, WHITE):
         d.rectangle([M, s.y, M + 60, s.y + 34], fill=PAINT[k], outline=(90, 90, 90))
-        use = {SKY: "base coat over the whole canvas; also the bands and bubble shading (left uncovered)",
+        use = {SKY: "base coat over the whole canvas; also the crescents and strips (left uncovered)",
                WATER: "stencil 1: the water", STAR: "stencil 2: the stars",
                WHITE: "stencil 3: the foam bubbles and the water lines"}[k]
         d.text((M + 75, s.y + 6), f"{PAINT_NAMES[k]} {PAINT[k]}: {use}", font=f, fill=(30, 30, 30))
         s.y += 44
     s.y += 6
     s.note("Mix the paints to match the chips on screen or a print; a canvas already painted another blue "
-           "(brighter than #86CEFD) gets one or two coats of baby blue first, so the bands and shading match the sky.")
+           "(brighter than #86CEFD) gets one or two coats of baby blue first, so the crescents match the sky.")
     pages.append(s.done())
 
     s = Sheet("Order and technique", "Per canvas: stencil 1 water, 2 stars, 3 foam. Let each colour dry before "
@@ -1101,9 +874,9 @@ def instructions(canvases, info, design):
         "(the stencils already took them 1/4 in over the edge).",
     ]:
         s.step(t)
-    t, b = info["seam_in"]
-    s.note(f"Foam heights at the inner edges: {t:.2f} in and {b:.2f} in from the top on both canvases, so "
-           "the wave continues across when they hang side by side.")
+    sm = info["seams"]
+    s.note(f"Foam at the seams, inches from the top: middle canvas edges {sm['middle_left_edge_in']} and "
+           f"{sm['middle_right_edge_in']}, side canvases' inner edges {sm['side_inner_edge_in']}.")
     pages.append(s.done())
 
     s = Sheet("Step by step, per canvas", "Left to right: after stencil 1 (water), 2 (stars), 3 (foam). "
@@ -1111,9 +884,9 @@ def instructions(canvases, info, design):
     cw = (W - 2 * M - 60) // 4
     ch = int(cw * design.page_h / design.page_w)
     f = font("sans", 17)
-    for n in ("left", "middle", "right"):
+    for n in CANVASES:
         cv = canvases[n]
-        s.d.text((M, s.y), f"{n.title()} canvas" + (" (mirror of the left)" if n == "right" else ""),
+        s.d.text((M, s.y), f"{n.title()} canvas" + (f" (mirror of the {info['side']})" if n == info["mirror"] else ""),
                  font=font("bold", 19), fill=(30, 30, 30))
         s.y += 26
         for i in range(3):
@@ -1121,85 +894,185 @@ def instructions(canvases, info, design):
             im = Image.fromarray(crop_canvas(colour_image(lab))).resize((cw, ch), Image.LANCZOS)
             x = M + i * (cw + 20)
             s.img.paste(im, (x, s.y))
-            if i < 3:
-                d2 = ImageDraw.Draw(s.img)
-                for cx_, cy_ in REG_IN:
-                    r = REG_D_IN / 2 * cw / design.page_w
-                    px, py = x + cx_ * cw / design.page_w, s.y + cy_ * ch / design.page_h
-                    d2.ellipse([px - r - 1, py - r - 1, px + r + 1, py + r + 1], outline=(220, 0, 0))
+            d2 = ImageDraw.Draw(s.img)
+            for cx_, cy_ in REG_IN:
+                r = REG_D_IN / 2 * cw / design.page_w
+                px_, py_ = x + cx_ * cw / design.page_w, s.y + cy_ * ch / design.page_h
+                d2.ellipse([px_ - r - 1, py_ - r - 1, px_ + r + 1, py_ + r + 1], outline=(220, 0, 0))
             s.d.text((x, s.y + ch + 3), ["1 water", "2 stars", "3 foam"][i], font=f, fill=(90, 90, 90))
         s.y += ch + 34
     pages.append(s.done())
     return pages
 
 
+# ---------------------------------------------------------------- drawn stand-ins (tests, docs)
+
+def demo_shapes():
+    """The stand-in drawing's shapes per frame, in frame inches (11 x DEMO_H): {'left'|'middle': {...}}.
+    Bubbles are (cx, cy, a, b) ellipses, back to front; stars (cx, cy, R, r, rotation deg)."""
+    return {
+        "left": {"star": (4.6, 8.6, 2.7, 1.25, -14),
+                 "bubbles": [(-0.6, 13.2, 2.4, 1.2), (4.0, 13.7, 2.6, 1.55), (8.4, 12.9, 2.0, 1.45),
+                             (11.6, 12.4, 1.4, 1.25)],
+                 "arcs": [(1.0, 20.0, 5.0), (1.6, 20.4, 4.4), (13.5, 21.0, 7.6)]},
+        "middle": {"star": (5.5, 6.4, 3.1, 1.4, 0),
+                   "bubbles": [(-0.3, 11.5, 2.3, 1.1), (11.3, 11.5, 2.3, 1.1), (3.0, 11.2, 1.2, 1.15),
+                               (8.0, 11.2, 1.2, 1.15), (5.5, 11.6, 1.45, 1.7)],
+                   "fan": [(1.0, 12.4), (2.2, 12.5), (3.6, 12.5), (4.6, 13.0), (6.4, 13.0), (7.4, 12.5),
+                           (8.8, 12.5), (10.0, 12.4)], "fan_to": (5.5, 19.5)},
+    }
+
+
+DEMO_H = 21.5
+
+
+def _star_pts(cx, cy, Ro, Ri, rot, n=10):
+    pts = []
+    for i in range(n):
+        rr = Ro if i % 2 == 0 else Ri
+        a = math.radians(rot - 90 + 36 * i)
+        pts.append((cx + rr * math.cos(a), cy + rr * math.sin(a)))
+    return np.array(pts)
+
+
+def _ellipse_pts(cx, cy, a, b, n=360):
+    t = np.linspace(0, 2 * np.pi, n, endpoint=False)
+    return np.c_[cx + a * np.cos(t), cy + b * np.sin(t)]
+
+
+def _inside_ell(P, e):
+    cx, cy, a, b = e
+    return ((P[:, 0] - cx) / a) ** 2 + ((P[:, 1] - cy) / b) ** 2 < 1
+
+
+def demo_frame_strokes(name):
+    """[polyline (frame inches)] of the stand-in drawing of one frame ('left' or 'middle')."""
+    S = demo_shapes()[name]
+    strokes = []
+    st = _star_pts(*S["star"])
+    strokes.append(np.vstack([st, st[:1]]))
+    bubs = S["bubbles"]
+    for k, e in enumerate(bubs):                     # each bubble: the parts not behind a later (front) bubble
+        P = _ellipse_pts(*e)
+        hidden = np.zeros(len(P), bool)
+        for f in bubs[k + 1:]:
+            hidden |= _inside_ell(P, f)
+        P = np.vstack([P, P[:1]])
+        hidden = np.r_[hidden, hidden[:1]]
+        run = []
+        for p, h in zip(P, hidden):
+            if h:
+                if len(run) > 1:
+                    strokes.append(np.array(run))
+                run = []
+            else:
+                run.append(p)
+        if len(run) > 1:
+            strokes.append(np.array(run))
+
+    def under_foam(P):
+        ok = np.ones(len(P), bool)
+        for e in bubs:
+            ok &= ~_inside_ell(P, e)
+        # below the foam: under the lowest bubble edge at this x (or the bottom of the foam row)
+        return ok
+
+    def add_clipped(P):
+        ok = under_foam(P) & (P[:, 1] > 11.0)
+        run = []
+        for p, o in zip(P, ok):
+            if o:
+                run.append(p)
+            else:
+                if len(run) > 1:
+                    strokes.append(np.array(run))
+                run = []
+        if len(run) > 1:
+            strokes.append(np.array(run))
+
+    for cx, cy, r in S.get("arcs", []):
+        t = np.linspace(np.pi, 2 * np.pi, 400)
+        add_clipped(np.c_[cx + r * np.cos(t), cy + r * np.sin(t)])
+    if "fan" in S:
+        tx, ty = S["fan_to"]
+        for x0, y0 in S["fan"]:
+            t = np.linspace(0, 1, 200)[:, None]
+            c = np.array([x0 + 0.6 * (tx - x0), y0 + 0.1 * (ty - y0)])
+            P = (1 - t) ** 2 * [x0, y0 - 0.6] + 2 * (1 - t) * t * c + t * t * [tx, ty]
+            add_clipped(P)
+        add_clipped(np.c_[np.full(50, tx), np.linspace(ty, DEMO_H + 0.2, 50)])
+    return strokes
+
+
+def demo_drawing(w=2600, h=1700, ppi=60, tilt=0.02, stray=True, seed=3):
+    """A drawn stand-in for the photo of the outline drawing (for tests and docs, never a user's picture):
+    three pencil frames on paper, slightly out of square, with uneven light.  The right frame is the left
+    one mirrored, drawn a little less cleanly (wobble and a stray mark)."""
+    rng = np.random.default_rng(seed)
+    W = int(11 * ppi)
+    H = int(DEMO_H * ppi)
+    gap = (w - 3 * W) // 4
+    top = (h - H) // 2
+    ss = 2
+    img = Image.new("L", (w * ss, h * ss), 255)
+    d = ImageDraw.Draw(img)
+    lw = 3 * ss
+    pencil = 70
+
+    def draw(P, ox, mirror=False, wobble=0.0):
+        P = np.asarray(P, float).copy()
+        if mirror:
+            P[:, 0] = 11 - P[:, 0]
+        if wobble:
+            n = len(P)
+            P += np.c_[np.sin(np.arange(n) / 7.0), np.cos(np.arange(n) / 9.0)] * wobble
+        q = [((ox + x * ppi) * ss, (top + y * ppi) * ss) for x, y in P]
+        d.line(q, fill=pencil, width=lw, joint="curve")
+
+    for k, name in enumerate(CANVASES):
+        ox = gap + k * (W + gap)
+        d.rectangle([ox * ss, top * ss, (ox + W) * ss, (top + H) * ss], outline=pencil, width=lw)
+        src = "middle" if name == "middle" else "left"
+        for P in demo_frame_strokes(src):
+            P = P[(P[:, 0] > -0.05) & (P[:, 0] < 11.05) & (P[:, 1] < DEMO_H)] if len(P) else P
+            if len(P) > 1:
+                draw(P, ox, mirror=name == "right", wobble=0.03 if name == "right" else 0.0)
+        if name == "right" and stray:
+            draw([(0.3, 12.0), (0.9, 12.25), (1.0, 12.6)], ox)
+            draw([(9.0, 4.0), (9.4, 4.3)], ox)
+    img = img.resize((w, h), Image.LANCZOS)
+    a = np.asarray(img, np.float32)
+    yy, xx = np.mgrid[0:h, 0:w]
+    light = 215 + 25 * (xx / w) - 15 * (yy / h)
+    a = a / 255.0 * light + rng.normal(0, 2.0, a.shape)
+    # a slightly tilted camera
+    src = np.float32([[0, 0], [w, 0], [w, h], [0, h]])
+    dst = np.float32([[w * tilt, h * tilt], [w * (1 - tilt * 0.5), 0], [w, h * (1 - tilt)], [0, h]])
+    a = cv2.warpPerspective(np.clip(a, 0, 255).astype(np.uint8), cv2.getPerspectiveTransform(src, dst), (w, h),
+                            borderValue=200)
+    return a
+
+
 def demo_mockup(w=1536, h=1024, ss=2):
-    """A drawn stand-in for the mockup (for tests and docs, never a user's picture):
-    three canvases with cream gaps, a star each, a foam row of bubbles with
-    shading crescents, pink water with white lines and accent bands.  The
-    right canvas is the left one mirrored."""
+    """A drawn stand-in for a flat-colour mockup (only its colours are used: the report's palette)."""
     W, H = w * ss, h * ss
     im = Image.new("RGB", (W, H), CREAM)
     d = ImageDraw.Draw(im)
     P = lambda v: v * ss
     sky, pink, star, white, acc = (hexrgb(REF[k]) for k in (SKY, WATER, STAR, WHITE, ACCENT))
-    boxes = [(17, 67, 508, 953), (517, 67, 1020, 953)]
-
-    def star_poly(cx, cy, r, rot):
-        pts = []
-        for i in range(10):
-            rr = r if i % 2 == 0 else 0.48 * r
-            a = math.radians(rot - 90 + 36 * i)
-            pts.append((P(cx + rr * math.cos(a)), P(cy + rr * math.sin(a))))
-        return pts
-
-    def bubble(cx, cy, a, b, ring=0.15):
-        d.ellipse([P(cx - a), P(cy - b), P(cx + a), P(cy + b)], fill=white)
-        ia, ib = (1 - ring) * a, (1 - ring) * b
-        crescent = Image.new("L", (W, H), 0)
-        dc = ImageDraw.Draw(crescent)
-        dc.ellipse([P(cx - ia), P(cy - ib), P(cx + ia), P(cy + ib)], fill=255)
-        up = 0.46 * b
-        dc.ellipse([P(cx - 0.9 * a), P(cy - up - 0.9 * b), P(cx + 0.9 * a), P(cy - up + 0.9 * b)], fill=0)
-        im.paste(acc, mask=crescent)
-
-    # middle
-    x0, y0, x1, y1 = boxes[1]
-    d.rectangle([P(x0), P(y0), P(x1), P(y1)], fill=sky)
-    d.polygon(star_poly(768, 270, 200, 0), fill=star)
-    d.rectangle([P(x0), P(540), P(x1), P(y1)], fill=pink)
-    for sgn in (-1, 1):
-        for k, xb in enumerate((690, 610, 540)):
-            xs = 768 + sgn * (768 - xb)
-            pts = [(P(xs + (768 - xs) * t * t), P(585 + (y1 - 585) * t)) for t in np.linspace(0, 1, 40)]
-            d.line(pts, fill=white, width=P(5))
-        d.polygon([(P(768 + sgn * 40), P(600)), (P(768 + sgn * 70), P(600)), (P(768 + sgn * 46), P(720))], fill=acc)
-    d.line([(P(768), P(585)), (P(768), P(y1))], fill=white, width=P(3))
-    for cx, cy, r in ((555, 532, 58), (982, 532, 58), (653, 512, 55), (887, 512, 55), (768, 512, 72)):
-        bubble(cx, cy, r, r)
-    d.rectangle([P(0), P(0), P(x0 - 1), P(H)], fill=CREAM)
-    d.rectangle([P(x1 + 1), P(0), P(W), P(H)], fill=CREAM)
-    # left
-    x0, y0, x1, y1 = boxes[0]
-    d.rectangle([P(x0), P(y0), P(x1), P(y1)], fill=sky)
-    d.polygon(star_poly(270, 340, 200, -20), fill=star)
-    d.rectangle([P(x0), P(600), P(x1), P(y1)], fill=pink)
-    for cx, cy, r, wdt, col in ((120, 1000, 260, 6, white), (330, 1050, 380, 6, white), (200, 1020, 330, 14, acc)):
-        d.arc([P(cx - r), P(cy - r), P(cx + r), P(cy + r)], 180, 360, fill=col, width=P(wdt))
-    for cx, cy, a, b in ((80, 640, 95, 80), (250, 600, 95, 82), (420, 565, 90, 78)):
-        bubble(cx, cy, a, b)
-    d.rectangle([P(x1 + 1), P(0), P(516), P(H)], fill=CREAM)
-    d.rectangle([P(0), P(0), P(x0 - 1), P(H)], fill=CREAM)
-    left = im.crop((P(x0), 0, P(x1 + 1), H)).transpose(Image.FLIP_LEFT_RIGHT)
-    im.paste(left, (P(1028), 0))
-    d.rectangle([P(0), P(0), P(W), P(y0 - 1)], fill=CREAM)
-    d.rectangle([P(0), P(y1 + 1), P(W), P(H)], fill=CREAM)
+    for x0, x1 in ((17, 508), (517, 1020), (1028, 1519)):
+        d.rectangle([P(x0), P(67), P(x1), P(953)], fill=sky)
+        d.rectangle([P(x0), P(600), P(x1), P(953)], fill=pink)
+        d.polygon([(P(x0 + 100), P(400)), (P(x0 + 250), P(150)), (P(x0 + 400), P(400))], fill=star)
+        d.ellipse([P(x0 + 60), P(520), P(x0 + 260), P(700)], fill=white)
+        d.ellipse([P(x0 + 100), P(620), P(x0 + 220), P(680)], fill=acc)
+        d.line([(P(x0 + 50), P(800)), (P(x1 - 50), P(900))], fill=white, width=P(6))
     return np.array(im.resize((w, h), Image.LANCZOS))
 
 
-def make(mockup, name="Canvases: stars on waves", slug="canvases-stars-on-waves", jobs_dir=None, date=None,
-         overwrite=False, log=print):
+def make(drawing, name="Canvases: stars on waves", slug="canvases-stars-on-waves", jobs_dir=None, date=None,
+         overwrite=False, mockup=None, side="auto", log=print):
     folder = J.jobs_dir(jobs_dir) / f"{date or datetime.date.today().isoformat()}-{slug}"
     if folder.exists() and not overwrite:
         raise FileExistsError(f"{folder} exists (use --overwrite, or --slug for a new job)")
-    return write_project(mockup, folder, name, log=log)
+    return write_project(drawing, folder, name, design=Design(side=side), mockup=mockup, log=log)

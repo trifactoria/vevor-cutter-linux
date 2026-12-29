@@ -116,9 +116,12 @@ def main(argv=None):
     co.add_argument("--overwrite", action="store_true")
     co.add_argument("--blank-preview", action="store_true")
 
-    cn = sub.add_parser("canvas", help="painting stencils (vinyl, 11 x 14 in) for three canvases from a "
-                                       "flat-colour picture of them side by side: stars over a foam wave")
-    cn.add_argument("mockup", help="the picture: three canvases side by side, cream gaps between them")
+    cn = sub.add_parser("canvas", help="painting stencils (vinyl, 11 x 14 in) for three canvases traced from a "
+                                       "photo of the pencil drawing: stars over a foam wave")
+    cn.add_argument("drawing", help="photo of the outline drawing: three pencil frames side by side")
+    cn.add_argument("--mockup", help="flat-colour picture of the canvases (its colours go in the report)")
+    cn.add_argument("--side", choices=("auto", "left", "right"), default="auto",
+                    help="the side canvas to trace (the other is its mirror); auto: the one that traces cleaner")
     cn.add_argument("--name", default="Canvases: stars on waves")
     cn.add_argument("--slug", default="canvases-stars-on-waves")
     cn.add_argument("--jobs-dir")
@@ -147,7 +150,7 @@ def main(argv=None):
             return 0
         if a.cmd == "canvas":
             from . import canvas
-            canvas.make(a.mockup, a.name, a.slug, a.jobs_dir, a.date, a.overwrite)
+            canvas.make(a.drawing, a.name, a.slug, a.jobs_dir, a.date, a.overwrite, mockup=a.mockup, side=a.side)
             return 0
         if a.cmd == "leaves":
             from . import leaves
