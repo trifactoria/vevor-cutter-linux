@@ -114,14 +114,18 @@ def _simplify(c, eps):
 def trace_image(src, width_in=WIDTH_IN, border_mm=BORDER_MM, label="", bg_tol=BG_TOL,
                 close_mm=CLOSE_MM, smooth_mm=SMOOTH_MM, simplify_mm=SIMPLIFY_MM,
                 hole_min_mm=HOLE_MIN_MM, hole_min_mm2=HOLE_MIN_MM2, keep_holes_near_top=False,
-                top_hole_min_mm=TOP_HOLE_MIN_MM, top_hole_mm=TOP_HOLE_MM, top_hole_ring_mm=TOP_HOLE_RING_MM):
+                top_hole_min_mm=TOP_HOLE_MIN_MM, top_hole_mm=TOP_HOLE_MM, top_hole_ring_mm=TOP_HOLE_RING_MM,
+                art_mask=None):
     """src: a path or a PIL image.  Returns a Traced sticker, width_in wide before the border is added
     (the picture's width), with the outline (paths, px at 300 dpi) around the art.
 
     keep_holes_near_top: the small enclosed background island in the top quarter of the art (a stem or
     hanging hole) is cut as a hole too, which the size rules above would drop.  Its diameter is the
     picture's if that is at least top_hole_min_mm, else top_hole_mm; the cut line is pushed out to leave
-    top_hole_ring_mm of paper round it.  Traced.top_hole = (x, y, diameter_mm) in sticker px."""
+    top_hole_ring_mm of paper round it.  Traced.top_hole = (x, y, diameter_mm) in sticker px.
+
+    art_mask: optional array of the picture's size, non-zero where the art is (islands filled): used
+    instead of the colour test, for pictures whose blank plates are the background colour."""
     im = Image.open(src) if not isinstance(src, Image.Image) else src
     if not label and not isinstance(src, Image.Image):
         label = Path(str(src)).stem
@@ -147,6 +151,11 @@ def trace_image(src, width_in=WIDTH_IN, border_mm=BORDER_MM, label="", bg_tol=BG
 
     # background = colour close to the edge colour AND joined to the picture's edge
     isbg = (np.abs(rgb.astype(np.int16) - bgc.astype(np.int16)).max(axis=2) <= bg_tol).astype(np.uint8)
+    if art_mask is not None:       # the caller knows where the art is (a cream plate is not background)
+        mk = Image.fromarray((np.asarray(art_mask) > 0).astype(np.uint8) * 255).resize((W, H), Image.BILINEAR)
+        mc = np.zeros(isbg.shape, np.uint8)
+        mc[pad:pad + H, pad:pad + W] = np.array(mk) > 127
+        isbg = (mc == 0).astype(np.uint8)
     n, lab = cv2.connectedComponents(isbg, connectivity=4)
     border_labels = set(np.unique(np.concatenate([lab[0], lab[-1], lab[:, 0], lab[:, -1]]))) - {0}
     outside = np.isin(lab, list(border_labels))
