@@ -254,7 +254,8 @@ def render_leaf(leaf, text, width_in=WIDTH_IN, max_height_in=MAX_HEIGHT_IN, font
 def make_sticker(leaf, text, width_in=WIDTH_IN, max_height_in=MAX_HEIGHT_IN, font=None, border_mm=T.BORDER_MM):
     """One tag: a Traced sticker with the stem hole.  Its label is the name."""
     im, w_in, em = render_leaf(leaf, text, width_in, max_height_in, font)
-    tr = T.trace_image(im, w_in, border_mm, label=text, bg_tol=TRACE_BG_TOL, keep_holes_near_top=True)
+    tr = T.trace_image(im, w_in, border_mm, label=text, bg_tol=TRACE_BG_TOL, keep_holes_near_top=True,
+                      clean=True)
     tr.style = leaf.name
     tr.warnings = [w for w in tr.warnings if "speck" not in w]    # the halo round the AI pictures
     if tr.top_hole is None:

@@ -15,7 +15,7 @@ ornaments, curly dividers) on a cream paper background with a faint halo round e
   make_sticker    trace.trace_image(art_mask=...): the cut line round the whole piece plus the border,
                   tips rounded by the offset, and quality_check() on the result
 
-The three projects (by_shape, mixed, lids) are written by make_projects().
+The four projects (by_shape, mixed, lids, tags) are written by make_projects().
 """
 import dataclasses
 import datetime
@@ -53,7 +53,17 @@ SMALL_TEXT_IN = 0.17          # letters smaller than this (12 pt) warn
 MIN_PLATE_IN = 0.9            # a label's plate is at least this wide at final size, else it warns
 MIN_TIP_MM = 1.5              # no feature of the cut line (or the art) thinner than this
 NEEDLE_MM = 1.5               # a tip thinner than MIN_TIP_MM and longer than this is a needle
-BORDER_MM = T.BORDER_MM
+BORDER_MM = 0.9               # cream margin between the art and the cut line (was 1.5 mm with the halo in the mask)
+EDGE_WHITE_MM = 0.4           # print: everything farther than this from the tight art is painted white
+
+TWINE_MM = 4.0                # twine hole diameter (cut, never printed)
+TWINE_CLEAR_MM = 2.5          # paper between the hole and the plate, and between the hole and the cut edge
+EAR_MM = 9.0                  # a round tab for the hole when the shape has no room at the top
+EAR_LIFT_MM = 2.8             # the ear's (and hole's) centre is this far above the art's top edge
+TWINE_ZONE = 0.35             # a hole inside the art must have its centre in this top fraction of the piece
+TWINE_BAND_MM = 6.0           # wide labels: the hole goes in the widest run within this of the topmost spot
+RING_GOLD = (205, 165, 70)    # the printed ring round the hole
+RING_GAP_MM, RING_W_MM = 0.6, 0.5
 
 TALL_IN = 3.4                 # default sizes: a tall label is this high ...
 WIDE_IN = 3.2                 # ... a horizontal one this wide
@@ -88,6 +98,8 @@ CARD_STEPS = [
     "Pop out the pieces.",
 ]
 
+CARD_STEPS_TAGS = CARD_STEPS[:-1] + ["Pop out the tags (and the twine holes), thread twine or ribbon through the hole."]
+
 
 @dataclass
 class Plate:
@@ -112,6 +124,7 @@ class Piece:
     warnings: list = field(default_factory=list)
     unusable: str = ""           # why this piece is not used as what it looks like, if so
     rejected_plate: Plate = None  # a region that looked like a plate but is not one
+    cache: dict = field(default_factory=dict, repr=False)   # tight masks and twine spots per final size
 
     @property
     def tall(self):
@@ -447,16 +460,37 @@ def final_size_px(piece, scale=1.0):
     return max(int(round(piece.image.width * k)), 8), max(int(round(piece.image.height * k)), 8)
 
 
-def render_piece(piece, text=None, scale=1.0, font=None):
+def _plate_final(piece, W, H):
+    pm = cv2.resize(piece.plate.mask.astype(np.float32), (W, H), interpolation=cv2.INTER_AREA)
+    return pm
+
+
+def tight_mask(piece, scale=1.0):
+    """The strong part of the piece at its final size (uint8 0/1): trace.refine_art_mask on the picture
+    resized to final size, within the loose piece mask; a plate is always part of it.  Cached."""
+    W, H = final_size_px(piece, scale)
+    key = ("tight", W, H)
+    if key not in piece.cache:
+        arr = np.array(piece.image.resize((W, H), Image.LANCZOS))
+        mk = cv2.resize(piece.mask.astype(np.float32), (W, H), interpolation=cv2.INTER_AREA) >= 0.5
+        info = {}
+        t = T.refine_art_mask(arr, piece.bg, mk, MM, info)
+        if piece.plate:
+            t = T.fill_outer(t | ((_plate_final(piece, W, H) >= 0.5) & mk))
+        piece.cache[key] = (t.astype(np.uint8), info["threshold"])
+    return piece.cache[key][0]
+
+
+def render_piece(piece, text=None, scale=1.0, font=None, twine=None):
     """The piece at its final size (300 dpi) with everything outside it white (the print margin), the
-    plate painted clean and `text` fitted inside it.  Returns (PIL RGB, mask uint8 at that size, em in
-    inches or 0, lines)."""
+    plate painted clean and `text` fitted inside it.  twine: a plan from plan_twine, whose gold ring is
+    printed (the hole itself is cut by the cut line).  Returns (PIL RGB, mask uint8 at that size, em in
+    inches or 0, lines); the mask is the tight art mask."""
     W, H = final_size_px(piece, scale)
     im = piece.image.resize((W, H), Image.LANCZOS)
     arr = np.array(im)
-    mk = cv2.resize(piece.mask.astype(np.float32), (W, H), interpolation=cv2.INTER_AREA)
-    mask = (mk >= 0.5).astype(np.uint8)
-    edge = cv2.dilate(mask, np.ones((3, 3), np.uint8)) > 0      # keeps the anti-aliased edge of the art
+    mask = tight_mask(piece, scale)
+    edge = cv2.dilate(mask, disk(odd(2 * EDGE_WHITE_MM * MM))) > 0     # keeps the anti-aliased edge of the art
     arr[~edge] = WHITE
     em_in, lines = 0.0, []
     if piece.plate:
@@ -477,14 +511,91 @@ def render_piece(piece, text=None, scale=1.0, font=None):
             em_in = em / DPI
     else:
         im = Image.fromarray(arr)
+    if twine is not None and twine.get("ring"):
+        ss = 4                                       # a smooth ring: drawn at 4x, shrunk
+        r0 = (twine["d_mm"] / 2 + RING_GAP_MM) * MM
+        r1 = r0 + RING_W_MM * MM
+        x, y = twine["x"], twine["y"]
+        pad = int(r1 + 3)
+        box = (int(x) - pad, int(y) - pad, int(x) + pad + 1, int(y) + pad + 1)
+        big = Image.new("L", ((2 * pad + 1) * ss, (2 * pad + 1) * ss), 0)
+        cx, cy = (x - box[0] + 0.5) * ss, (y - box[1] + 0.5) * ss
+        ImageDraw.Draw(big).ellipse([cx - r1 * ss, cy - r1 * ss, cx + r1 * ss, cy + r1 * ss], fill=255)
+        ImageDraw.Draw(big).ellipse([cx - r0 * ss, cy - r0 * ss, cx + r0 * ss, cy + r0 * ss], fill=0)
+        a = big.resize((2 * pad + 1, 2 * pad + 1), Image.LANCZOS)
+        im.paste(Image.new("RGB", a.size, RING_GOLD), box[:2], a)
     return im, mask, em_in, lines
 
 
-def make_sticker(piece, text=None, scale=1.0, font=None, border_mm=BORDER_MM, base=None):
+# --- the twine hole ---------------------------------------------------------------------------------
+
+def plan_twine(piece, scale=1.0, border_mm=BORDER_MM, d_mm=TWINE_MM):
+    """Where the twine hole goes, at the piece's final size: a dict with x, y (px in the piece's picture),
+    d_mm, ear (None, or the ear's diameter in mm: the cut line is grown by a round tab there), ring
+    (print a gold ring), why (text), warn (list).
+
+    A hole in the art: its edge at least TWINE_CLEAR_MM from the plate and from the cut edge (the art's
+    edge plus border_mm), centre in the top TWINE_ZONE of the piece.  Tall labels: the spot nearest the
+    top centre.  Others: the middle of the widest run of such spots within TWINE_BAND_MM of the topmost one.
+    No such spot: an ear (EAR_MM round tab), its centre EAR_LIFT_MM above the art's top edge at the
+    middle of the piece, with the hole in its centre."""
+    W, H = final_size_px(piece, scale)
+    key = ("twine", W, H, border_mm, d_mm)
+    if key in piece.cache:
+        return piece.cache[key]
+    art = tight_mask(piece, scale).astype(np.uint8)
+    ys, xs = np.where(art > 0)
+    top, bot, left, right = int(ys.min()), int(ys.max()), int(xs.min()), int(xs.max())
+    cx = (left + right) / 2
+    ok = cv2.distanceTransform(np.pad(art, 1), cv2.DIST_L2, 5)[1:-1, 1:-1] >= (d_mm / 2 + TWINE_CLEAR_MM - border_mm) * MM
+    plate = None
+    if piece.plate:
+        plate = _plate_final(piece, W, H) >= 0.5
+        dp = cv2.distanceTransform(np.pad((~plate).astype(np.uint8), 1), cv2.DIST_L2, 5)[1:-1, 1:-1]
+        ok &= dp >= (d_mm / 2 + TWINE_CLEAR_MM) * MM
+    ok[int(top + TWINE_ZONE * (bot - top)):] = False
+    plan = None
+    if ok.any():
+        cy_, cx_ = np.where(ok)
+        if piece.tall:
+            k = int(np.argmin((cy_ - top) + np.abs(cx_ - cx)))
+            plan = (float(cx_[k]), float(cy_[k]), "top centre of the tall label")
+        else:
+            y0 = cy_.min()
+            best = None
+            for y in range(int(y0), int(y0 + TWINE_BAND_MM * MM) + 1):
+                row = np.concatenate([[0], ok[y].astype(np.int8), [0]])
+                d = np.diff(row)
+                for a, b in zip(np.where(d == 1)[0], np.where(d == -1)[0]):
+                    if best is None or b - a > best[0]:
+                        best = (b - a, y, (a + b - 1) / 2)
+            plan = (float(best[2]), float(best[1]), "middle of the widest top-edge area")
+    warn = []
+    if plan is not None:
+        x, y, why = plan
+        out = dict(x=x, y=y, d_mm=d_mm, ear=None, ring=True, why=why, warn=warn)
+    else:
+        cols = art[:, max(int(cx) - int(MM), 0):int(cx) + int(MM) + 1].any(axis=1)
+        ytop = int(np.argmax(cols)) if cols.any() else top
+        y = ytop - EAR_LIFT_MM * MM
+        out = dict(x=float(cx), y=float(y), d_mm=d_mm, ear=EAR_MM, ring=True,
+                   why="ear (a round tab) at the top: no room in the art", warn=warn)
+        if plate is not None:                # the ear's hole stays clear of the plate
+            yy, xx = np.ogrid[:H, :W]
+            hole = (xx - out["x"]) ** 2 + (yy - out["y"]) ** 2 <= ((d_mm / 2 + TWINE_CLEAR_MM) * MM) ** 2
+            if (hole & plate).any():
+                warn.append("the twine hole is closer than 2.5 mm to the plate")
+    piece.cache[key] = out
+    return out
+
+
+def make_sticker(piece, text=None, scale=1.0, font=None, border_mm=BORDER_MM, base=None, twine=False):
     """One sticker: a Traced with the cut line round the whole piece.  tr.em_in is the name's size.
     base: the same piece and scale made without a name; the cut line does not depend on the name, so
-    only the picture is made again (the quality check is not repeated)."""
-    im, mask, em_in, lines = render_piece(piece, text, scale, font)
+    only the picture is made again (the quality check is not repeated).
+    twine: cut a 4 mm twine hole (plan_twine): in the art, or in an ear grown on the cut line."""
+    plan = plan_twine(piece, scale, border_mm) if twine else None
+    im, mask, em_in, lines = render_piece(piece, text, scale, font, twine=plan)
     if base is not None:
         ox, oy = base.offset
         canvas = Image.new("RGB", base.image.size, WHITE)
@@ -494,9 +605,14 @@ def make_sticker(piece, text=None, scale=1.0, font=None, border_mm=BORDER_MM, ba
         tr = dataclasses.replace(base, image=rgba, label=text or base.label)
         tr.tips, tr.art_gap_mm, tr.problems = base.tips, base.art_gap_mm, []
     else:
-        tr = T.trace_image(im, im.width / DPI, border_mm, label=text or piece.name(), art_mask=mask)
+        kw = {}
+        if plan:
+            kw["twine"] = (plan["x"], plan["y"], plan["d_mm"])
+            if plan["ear"]:
+                kw["ear"] = (plan["x"], plan["y"], plan["ear"])
+        tr = T.trace_image(im, im.width / DPI, border_mm, label=text or piece.name(), art_mask=mask, clean=True, **kw)
         tr.style = piece.name()
-        tr.warnings = [w for w in tr.warnings if "speck" not in w]
+        tr.warnings = [w for w in tr.warnings if "speck" not in w] + list((plan or {}).get("warn", []))
         tr.problems = quality_check(tr, border_mm)
         if tr.problems:
             raise ValueError(f"{piece.name()}: " + "; ".join(tr.problems))
@@ -653,7 +769,7 @@ def fill_page(stickers, key, limit=400):
     return _pack(seq(best, extra), key)[0]
 
 
-def mixed_scale(pieces_by_page, key, font, cache=None, border_mm=BORDER_MM, lo=0.5, step=0.01):
+def mixed_scale(pieces_by_page, key, font, cache=None, border_mm=BORDER_MM, lo=0.5, step=0.01, twine=False):
     """Largest scale (<= 1) at which every page of the mixed set is one letter sheet.  The cut shapes do
     not depend on the names, so the test uses the pieces without text (cache: {(piece index, scale): Traced}).
     A first guess comes from the full-size cut lines scaled down (cheap); it is then checked with real
@@ -661,9 +777,9 @@ def mixed_scale(pieces_by_page, key, font, cache=None, border_mm=BORDER_MM, lo=0
     cache = {} if cache is None else cache
 
     def real(p, f):
-        k = (p.index, round(f, 4))
+        k = (p.index, round(f, 4), twine)
         if k not in cache:
-            cache[k] = make_sticker(p, None, f, font, border_mm)
+            cache[k] = make_sticker(p, None, f, font, border_mm, twine=twine)
         return cache[k]
 
     def proxy(p, f):
@@ -701,19 +817,24 @@ def _unique_pid(base, used):
 def make_projects(sheet, names=None, paper="labels", font=None, tall_in=TALL_IN, wide_in=WIDE_IN,
                   ornament_in=ORNAMENT_IN, divider_in=DIVIDER_IN, medallion_in=MEDALLION_IN,
                   slug_prefix="nouveau", jobs_dir=None, date=None, overwrite=False, blank_preview=False,
-                  log=print):
-    """Split the sheet and write three projects (new folders; an existing one is an error unless
-    overwrite): by shape, mixed set, lid stickers.  Returns {'by-shape': folder, 'mixed': ..., 'lids': ...}."""
+                  log=print, hole=None):
+    """Split the sheet and write four projects (new folders; an existing one is an error unless
+    overwrite): by shape, mixed set, lid stickers, hang tags (the mixed set on cardstock with twine holes).
+    hole: a twine hole in every label of by-shape and mixed (default: on for cardstock, off for labels;
+    off, the mixed set gets a second pair of pages "with twine holes").
+    Returns {'by-shape': folder, 'mixed': ..., 'lids': ..., 'tags': ...}."""
     key = _paper_key(paper)
     names = list(names or NAMES)
     if not names:
         raise ValueError("give at least one name")
     steps = LABEL_STEPS if key.startswith("labels") else CARD_STEPS
+    hole = (not key.startswith("labels")) if hole is None else bool(hole)
     date = date or datetime.date.today().isoformat()
     base = J.jobs_dir(jobs_dir)
     folders = {"by-shape": base / f"{date}-{slug_prefix}-labels-by-shape",
                "mixed": base / f"{date}-{slug_prefix}-labels-mixed-set",
-               "lids": base / f"{date}-{slug_prefix}-lid-stickers"}
+               "lids": base / f"{date}-{slug_prefix}-lid-stickers",
+               "tags": base / f"{date}-{slug_prefix}-hang-tags"}
     for f in folders.values():
         if f.exists() and not overwrite:
             raise FileExistsError(f"{f} exists (use --overwrite, or --slug for a new job)")
@@ -734,9 +855,9 @@ def make_projects(sheet, names=None, paper="labels", font=None, tall_in=TALL_IN,
     pages = []
     for p in labels:
         sts = []
-        base = make_sticker(p, None, 1.0, font)
+        base = make_sticker(p, None, 1.0, font, twine=hole)
         for nm in names:
-            st = make_sticker(p, nm, 1.0, font, base=base)
+            st = make_sticker(p, nm, 1.0, font, base=base, twine=hole)
             if st.em_in < SMALL_TEXT_IN:
                 log(f"WARNING piece {p.index}: {nm!r} is only {st.em_in:.2f} in tall on this plate (small text)")
             sts.append(st)
@@ -763,31 +884,57 @@ def make_projects(sheet, names=None, paper="labels", font=None, tall_in=TALL_IN,
     a1 = assign_shapes(names, pool, em)
     a2 = rotate_assignment(names, a1, em)
     cache = {}
-    f = mixed_scale([[a1[n] for n in names], [a2[n] for n in names]], key, font, cache)
-    if f < 1.0:
-        log(f"NOTE the mixed set is printed at {f:.0%} of the other pages' size so that each page is one sheet")
+
+    def mixed_pages(with_hole, suffix="", key=key):
+        f = mixed_scale([[a1[n] for n in names], [a2[n] for n in names]], key, font, cache, twine=with_hole)
+        if f < 1.0:
+            log(f"NOTE the mixed set{' with twine holes' if with_hole else ''} is printed at {f:.0%} of the other "
+                "pages' size so that each page is one sheet")
+        out = []
+        for tag, a in (("a", a1), ("b", a2)):
+            sts, small = [], []
+            for n in names:
+                k = (a[n].index, round(f, 4), with_hole)
+                if k not in cache:
+                    cache[k] = make_sticker(a[n], None, f, font, twine=with_hole)
+                st = make_sticker(a[n], n, f, font, base=cache[k], twine=with_hole)
+                pw = a[n].plate_in()[0] * f
+                if st.em_in < SMALL_TEXT_IN or pw < MIN_PLATE_IN:
+                    small.append(f"{n} (shape {a[n].index}: plate {pw:.2f} in, letters {st.em_in:.2f} in)")
+                sts.append(st)
+            if small:
+                log(f"WARNING mixed set {tag.upper()}{suffix}: small plates or letters: " + "; ".join(small))
+            desc = "; ".join(f"{n}: shape {a[n].index}" for n in names)
+            for placed in _pack(sts, key):
+                out.append((tag, placed, desc))
+        return out
+
     pages, used = [], set()
-    for tag, a in (("a", a1), ("b", a2)):
-        sts, small = [], []
-        for n in names:
-            k = (a[n].index, round(f, 4))
-            if k not in cache:
-                cache[k] = make_sticker(a[n], None, f, font)
-            st = make_sticker(a[n], n, f, font, base=cache[k])
-            pw = a[n].plate_in()[0] * f
-            if st.em_in < SMALL_TEXT_IN or pw < MIN_PLATE_IN:
-                small.append(f"{n} (shape {a[n].index}: plate {pw:.2f} in, letters {st.em_in:.2f} in)")
-            sts.append(st)
-        if small:
-            log(f"WARNING mixed set {tag.upper()}: small plates or letters: " + "; ".join(small))
-        sheets = _pack(sts, key)
-        desc = "; ".join(f"{n}: shape {a[n].index}" for n in names)
-        for placed in sheets:
-            pages.append((_unique_pid(f"mixed-{tag}", used), f"Mixed set {tag.upper()}", placed, desc))
+    for tag, placed, desc in mixed_pages(hole):
+        pages.append((_unique_pid(f"mixed-{tag}" + ("-holes" if hole else ""), used),
+                      f"Mixed set {tag.upper()}" + (" (with twine holes)" if hole else ""), placed, desc))
+    if not hole:
+        for tag, placed, desc in mixed_pages(True, " with twine holes"):
+            pages.append((_unique_pid(f"mixed-{tag}-holes", used), f"Mixed set {tag.upper()} (with twine holes)",
+                          placed, desc))
     _write(folders["mixed"], "Nouveau labels: the mixed set", pages, made, key, steps,
            "One page where every name has its own shape, long names on the biggest plates, so every jar is "
-           "different and the set is still one family; page B is the same set with another assignment.",
+           "different and the set is still one family; page B is the same set with another assignment."
+           + ("" if hole else " The pages \"with twine holes\" are the same set with a 4 mm hole at the top of "
+              "every label (a small round tab where the shape has no room): print them for hang tags."),
            blank_preview, log)
+
+    # 2b. hang tags: the mixed set with twine holes on cardstock
+    ckey = "cardstock-65lb"
+    if key == ckey and hole:
+        tag_pages = [(pid, title.replace("Mixed set", "Hang tags"), placed, desc) for pid, title, placed, desc in pages]
+    else:
+        tag_pages, used = [], set()
+        for tag, placed, desc in mixed_pages(True, " (hang tags)", key=ckey):
+            tag_pages.append((_unique_pid(f"tags-{tag}", used), f"Hang tags {tag.upper()}", placed, desc))
+    _write(folders["tags"], "Nouveau hang tags (with twine holes)", tag_pages, made, ckey, CARD_STEPS_TAGS,
+           "The mixed set on cardstock with a 4 mm twine hole at the top of every tag: each name its own shape, "
+           "page B another assignment. Thread twine or ribbon through the hole.", blank_preview, log)
 
     # 3. lid stickers: ornaments, flourishes, medallions
     pages, used = [], set()

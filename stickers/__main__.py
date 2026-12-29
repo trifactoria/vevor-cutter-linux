@@ -105,6 +105,9 @@ def main(argv=None):
     co.add_argument("--paper", default="labels", choices=["labels", "cardstock-65lb"],
                     help="half-letter label sheets (seam rule) or cardstock (default labels)")
     co.add_argument("--font", help="marcellus (default), fondamento, or a TTF file")
+    co.add_argument("--hole", action=argparse.BooleanOptionalAction, default=None,
+                    help="a 4 mm twine hole in every label (default: on for cardstock-65lb, off for labels, where "
+                         "the mixed set gets extra pages with holes); the hang-tags project always has them")
     co.add_argument("--tall-in", type=float, default=3.4, help="height of a tall label (default 3.4)")
     co.add_argument("--wide-in", type=float, default=3.2, help="width of a horizontal label (default 3.2)")
     co.add_argument("--slug", default="nouveau", help="folder name part: DATE-SLUG-labels-by-shape etc.")
@@ -147,7 +150,7 @@ def main(argv=None):
             names = leaves.read_names(a.names, a.names_file) if (a.names or a.names_file) else None
             collection.make_projects(a.sheet, names, paper=a.paper, font=a.font, tall_in=a.tall_in,
                                      wide_in=a.wide_in, slug_prefix=a.slug, jobs_dir=a.jobs_dir, date=a.date,
-                                     overwrite=a.overwrite, blank_preview=a.blank_preview)
+                                     overwrite=a.overwrite, blank_preview=a.blank_preview, hole=a.hole)
             return 0
         if a.cmd == "combine":
             import datetime

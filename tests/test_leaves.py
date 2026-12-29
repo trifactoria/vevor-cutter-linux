@@ -164,7 +164,7 @@ class Hole(unittest.TestCase):
         self.assertGreaterEqual(st.top_hole[2], 3.5)
         self.assertEqual(st.style, "c")
         self.assertEqual(len(st.paths), 2)
-        self.assertAlmostEqual(st.width / DPI, 1.8 + 2 * T.BORDER_MM / 25.4, delta=0.12)
+        self.assertAlmostEqual(st.width / DPI, 1.8 + 2 * T.BORDER_MM / 25.4, delta=0.15)   # clean mode trims ~0.5 mm of rim each side
 
 
 class Project(unittest.TestCase):

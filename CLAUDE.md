@@ -95,6 +95,14 @@ optical eye, no contour-cut support) from Linux.
   (ellipse/pill/rounded-rect/lens/free); `trace_image(art_mask=)`; `quality_check` (no crossing, 1.5 mm margin, no tip under
   1.5 mm). Marcellus bundled (OFL), ink #183E2E. `docs/collection-labels.md`, tests `tests/test_collection.py` (drawn sheet; the real
   one from `$VEVOR_COLLECTION_SHEET` if present), pictures `scripts/collection-pictures.py OUT_DIR SHEET`.
+- Clean cut lines and twine holes (`trace.py`, `collection.py`): `trace_image(clean=True)` / `refine_art_mask` (Lab
+  distance from the paper colour, 0.5 x Otsu on the edge band, specks, close 0.4 mm, fill, erode 0.2 mm),
+  `smooth_closed` / `smooth_mask` (1 mm resample, gaussian 1.2 mm, corners over 60 degrees kept), 0.9 mm border for
+  the collection (`collection.BORDER_MM`), simplify 0.12 mm; leaves use it too. `collection.plan_twine` /
+  `make_sticker(twine=True)` / `vevor-stickers collection --hole|--no-hole`: 4 mm hole 2.5 mm from plate and cut edge,
+  a 9 mm ear when there is no room; four projects now (by shape, mixed set with extra "with twine holes" pages,
+  lid stickers, `nouveau-hang-tags` on cardstock). Tests `tests/test_collection.py` (CleanOutline, Twine),
+  pictures `scripts/collection-clean-pictures.py`, `docs/collection-labels.md`.
 - `crafts/`: `vevor-crafts`, paper crafts as print-and-cut jobs (see
   `crafts/README.md`). Images and texts come from the user's own config
   directory, never from the repo.
