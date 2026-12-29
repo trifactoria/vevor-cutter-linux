@@ -104,14 +104,17 @@ optical eye, no contour-cut support) from Linux.
   lid stickers, `nouveau-hang-tags` on cardstock). Tests `tests/test_collection.py` (CleanOutline, Twine),
   pictures `scripts/collection-clean-pictures.py`, `docs/collection-labels.md`.
 - `stickers/canvas.py`: `vevor-stickers canvas MOCKUP.png [--name --slug]`: painting stencils for three 11 x 14 in
-  canvases (stars over a foam wave) from a flat-colour picture of them side by side (cream gaps). k-means colour
-  clusters -> paints (sky = base coat, water, star, white, accent kept covered = base blue); stars traced, water traced
-  and recomposed (`VMap`: sky dropped, bottom eased/cropped), foam drawn (`Design`: equal bubbles, the inner side bubble
-  meets the middle's edge heights, `Design.seam()`), right = mirrored left. Vinyl project, 9 pages
-  `<canvas>-<1 water|2 stars|3 foam>`: windows >= 0.5 in from the sheet edge, 2 registration circles (`REG_IN`), sheet
-  outline cut last, windows >= 2.5 mm, water lines widened to 4 mm, pink trap 0.5 mm; `instructions.pdf`, renders
-  `canvas-*.png`, `report.json`. `docs/canvas-stencils.md`, tests `tests/test_canvas_stencils.py` (`demo_mockup()`;
-  the real picture from `$VEVOR_CANVAS_MOCKUP` if set), pictures `scripts/canvas-pictures.py OUT_DIR [MOCKUP]`.
+  canvases (stars surfing a foam wave) from a flat-colour picture of them side by side (cream gaps). k-means colour
+  clusters -> paints (sky = base coat, water, star, white, accent kept covered = base blue); stars traced (6.5 in, lowered
+  to 0.3 in above the foam), water traced at canvas-width scale and cropped by the canvas bottom (`VMap(ease=False)`),
+  foam drawn: `Design` equal bubbles every `pitch` along ONE wave line over the three canvases as if touching
+  (`all_bubbles`, `bubbles(canvas)`, seam bubbles shared, `seam()`), foam top 8.5 in (lower ~40%); right = mirrored left.
+  Vinyl project, 9 pages `<canvas>-<1 water|2 stars|3 foam>`: 12 x 15 in sheet, canvas centred (`SHEET_MARGIN_IN`),
+  windows to the canvas edge + `BLEED_IN` 0.25, 8 open corner ticks, 2 registration circles in the canvas (`REG_IN`),
+  sheet outline cut last; windows >= 2.5 mm, water lines widened to 4 mm, pink trap 0.5 mm. Raster = canvas +
+  `RASTER_MARGIN_IN` (canvas inches -> `px()`), cut paths in sheet inches. `instructions.pdf`, renders `canvas-*.png`,
+  `report.json`. `docs/canvas-stencils.md`, tests `tests/test_canvas_stencils.py` (`demo_mockup()`; the real picture
+  from `$VEVOR_CANVAS_MOCKUP` if set), pictures `scripts/canvas-pictures.py OUT_DIR [MOCKUP]`.
 - `crafts/`: `vevor-crafts`, paper crafts as print-and-cut jobs (see
   `crafts/README.md`). Images and texts come from the user's own config
   directory, never from the repo.

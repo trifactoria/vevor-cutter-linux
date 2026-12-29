@@ -1,10 +1,10 @@
-# Painting stencils for three canvases (stars on waves)
+# Painting stencils for three canvases (stars surfing a wave)
 
 `vevor-stickers canvas MOCKUP.png` turns a flat-colour picture of three
-canvases side by side (cream gaps between them) into a vevor-pnc vinyl project:
-one page per stencil, every page an 11 x 14 in sheet of low-tack stencil vinyl
-with the shapes as windows. It also writes renders of the painted canvases and an
-`instructions.pdf`.
+canvases side by side (cream gaps between them) into a vevor-pnc vinyl project
+with one page per stencil. Each page is a 12 x 15 in sheet of low-tack stencil
+vinyl with the 11 x 14 in canvas centred on it. The command also writes renders
+of the painted canvases and an `instructions.pdf`.
 
 ```
 vevor-stickers canvas ~/Pictures/canvases-mockup.png \
@@ -14,18 +14,25 @@ vevor-stickers canvas ~/Pictures/canvases-mockup.png \
 #    canvas-left|middle|right.png, canvas-foam-continuity.png, instructions.pdf, report.json
 ```
 
-The design is built in: a star in the sky over a row of foam bubbles, with pink
-water below that has white lines and blue bands. The left canvas has a tilted
-star and 3 bubbles, the middle one an upright star, 5 bubbles and a fan of water
-lines, and the right canvas is the mirror of the left one. The picture supplies the
-colours, the star shapes and the water. The foam is drawn.
+The design is built in. Three stars surf a wave that crashes toward the viewer,
+as if you stood under it:
+
+* the foam row sits low and looms, with foam and water taking at most about
+  the lower 40% of the canvas;
+* a big star rides just above the foam;
+* only the top of the water shows below the foam.
+
+The left canvas has a tilted star. The middle one has an upright star and a fan
+of water lines coming toward you. The right canvas is the mirror of the left.
+The picture supplies the colours, the star shapes and the water. The foam is
+drawn.
 
 ## The painted canvases
 
 ![left](img/canvas-left.png) ![middle](img/canvas-middle.png) ![right](img/canvas-right.png)
 
 These are rendered from the cut windows (filled from the cut paths, in painting
-order), with the 0.5 in edge band as designed.
+order) and cropped to the canvas.
 
 ![foam continuity](img/canvas-foam-continuity.png)
 
@@ -48,61 +55,47 @@ sky), not the same blue. The stencils leave it covered on every sheet, so it
 keeps the base coat. On the canvas it is therefore the sky blue, which keeps the
 paint count at 4 (the renders show it that way). A paler accent would need a 5th
 paint (baby blue plus white) dabbed into the bands at the end. It doesn't need a
-stencil: every band is bordered by paint that is already dry, and none is thinner
-than a brush.
+stencil: every band is bordered by paint that is already dry.
 
 A canvas that already has a brighter blue on it (not `#86CEFD`) gets one or two
 coats of baby blue first. Otherwise the bands and the shading come out a
 different blue from what the design shows.
 
-## Recomposing for 11 x 14 in
+## Composing on 11 x 14 in
 
-A canvas in the picture is about 1:1.8, while the canvas itself is 11:14
-(1:1.27). Nothing is cropped away from the stars or the foam. Each layer is
-placed on its own:
+A canvas in the picture is about 1:1.8, while the canvas itself is 11:14. Each
+layer is placed on its own (all numbers are in `Design` and in the job's
+`report.json`):
 
-* **Width**: each canvas of the picture is scaled to 11 in. The vertical frame is
-  shared by all three: scale `11 / middle width` (0.0219 in per px on the tested
-  picture).
-* **Sky**: everything above the foam is dropped, and the stars are placed on
-  their own. The middle star is 5 in wide (`STAR_W_IN`), and the side stars use
-  the same scale. The middle star sits 1.0 in from the top, raised just enough to
-  keep 0.3 in of sky above the foam (0.82 in on the tested picture). It is never
-  raised above 0.75 in: past that it shrinks a little instead. The side stars sit
-  1.25 in from the top.
-* **Foam**: the top of the middle bubble is at 5.3 in. The water is placed so
-  that the bottom of the picture's middle bubble (its white rim under the shading
-  crescent) falls at the bottom of the drawn one. The water lines then start
-  under the new foam.
-* **Water**: from there down the water is kept at full scale for a moment, then
-  eased (quadratic: the slope goes from 1 to 1/2 at the bottom), with a little of
-  the bottom cropped (19 px of the tested picture). The fan still converges, and
-  the arcs keep their shape near the foam. On the side canvases the traced water
-  sits 0.45 in higher (`side_water_shift`), so the picture's own, lower foam ends
-  under the drawn bubbles.
-
-### The foam: one wave line across the three canvases
-
-The bubbles are drawn as vector shapes, not traced, so that they are uniform:
-
-* **Middle**: 5 circles 2.35 in apart. The centre one has r = 1.5 in and the
-  other four r = 1.4 in (nearly equal: the centre one is a little bigger and a
-  little higher). The outer two are cut by the canvas edges.
-* **Sides**: 3 identical ellipses (2.1 x 1.75 in half axes, tilted 12° up
-  toward the middle), 3.85 in apart, each one further out sitting 0.6 in lower.
-* Each bubble has a shading crescent (the bubble at 85 % minus a 90 % copy raised
-  by 0.46 of its height), so its rim is white. Where a bubble overlaps one behind
-  it, a 2.5 mm blue strip separates them (the bubbles nearer the middle are in
-  front).
-* The inner side bubble is solved so that it crosses the canvas edge at exactly
-  the heights where the middle's outer bubble crosses it:
+* **Foam: one wave line across the three canvases.** Equal bubbles (3.0 x 2.8 in,
+  each with a shading crescent) sit every 2.9 in along one wave line. The line is
+  measured as if the canvases touched (left 0-11 in, middle 11-22, right 22-33).
+  It is highest in the middle: the middle bubble's top is at 8.5 in. It drops
+  0.6 in by the outer edges, and each bubble tilts with it (at most about 4°).
+  The middle shows 3 whole bubbles plus a part bubble at each edge. Each side
+  canvas shows 3 whole bubbles, a part bubble at the inner edge and a sliver at
+  the outer edge. A bubble on a seam is the same bubble on both canvases, so the
+  foam is continuous there. A 2.5 mm blue strip separates overlapping bubbles;
+  the ones nearer the middle are in front.
 
 | edge | foam top | foam bottom |
 |---|---|---|
-| inner edges (left canvas right edge = middle left edge, middle right edge = right canvas left edge) | **6.10 in** | **8.40 in** |
-| outer edges of the side canvases | 7.66 in | 9.66 in |
+| inner edges (left canvas right edge = middle left edge; middle right edge = right canvas left edge) | **8.60 in** | **11.38 in** |
+| outer edges of the side canvases | 9.44 in | 11.72 in |
 
 (inches from the top of the canvas)
+
+* **Water**: it keeps the canvas-width scale (0.0219 in per px of the tested
+  picture) and starts under the foam: the bottom of the picture's middle bubble
+  falls at the bottom of the drawn one. The bottom is simply cut off by the
+  canvas edge, so about 2.7 in of water shows under the middle bubble and 240 px
+  of the picture's water are dropped. On the side canvases the traced water sits
+  1.4 in higher (`side_water_shift`), so the picture's own, bigger side foam ends
+  under the drawn bubbles.
+* **Stars**: traced from the picture. The middle star is 6.5 in wide; the side
+  stars use the same scale (6.0 in wide). Each is lowered until only 0.3 in of
+  sky is left above the foam. The middle star's top is then at 2.57 in, the side
+  stars' at 2.43 in.
 
 ## Layers and stencils
 
@@ -114,7 +107,7 @@ Painting order and why:
 1. **Water (dark pink).** The windows are the pink. They reach 0.5 mm under the
    white (`TRAP_MM`), so a small shift leaves no blue gap between the pink and
    the white lines.
-2. **Stars (pale pink).** Windows on blue only, 0.3 in clear of the foam.
+2. **Stars (pale pink).** Windows on blue only, clear of the foam.
 3. **Foam (white).** Bubbles and water lines in one sheet. The white goes over
    the blue and over the 0.5 mm pink trap.
 
@@ -125,42 +118,48 @@ every layer is many small shapes on a large background, so negative stencils
 with transfer tape keep them registered, while loose masks would each have to be
 placed by eye.
 
-Every sheet:
+### The sheet
 
-* is 11 x 14 in with the sheet outline cut last (the `sheet` group of `cut.svg`).
-  The page's weed box option isn't needed;
-* has no window within 0.5 in of the edge (`BORDER_IN`): the vinyl needs a frame
-  to stay in one piece, and the sheet edge goes on the canvas edge. **The 0.5 in
-  edge band is painted by hand last**, carrying each shape straight out to the
-  edge and round the sides;
-* has two registration windows, 1/4 in circles centred 0.9 in from the top and
-  0.9 in from each side, identical on every sheet and clear of every shape. With
-  stencil 1 on, make a light pencil dot through each. Later sheets go on with the
-  dots centred, and at the end you dab blue over the dots;
-* has windows at least 2.5 mm wide (`MIN_WINDOW_MM`). Pink slivers thinner than
-  that are painted white with the lines next to them, or stay blue next to a band;
-* may have islands (shading crescents fully inside a bubble window). Keep them on
-  the backing when weeding and transfer the sheet with transfer tape over the
-  whole sheet. The page description gives the count.
+* **12 x 15 in, canvas centred** (`SHEET_MARGIN_IN` 0.5 in of vinyl round it).
+  The sheet outline is cut last (the `sheet` group of `cut.svg`); the page's weed
+  box option isn't needed.
+* **Shapes run to the canvas edge and 1/4 in past it** (`BLEED_IN`), so the paint
+  carries over the edge. The margin folds down the canvas sides. There is no
+  hand-painted band.
+* **Corner ticks**: eight short open cuts, two at each corner, lying on the
+  canvas edge lines, 0.30-0.46 in out from the corner (in the margin, past the
+  bleed). Lay the sheet so the canvas edges run along them.
+* **Registration windows**: 1/4 in circles inside the canvas, centred 0.9 in from
+  its top and from each side, the same on every sheet and clear of every shape.
+  With stencil 1 on, make a light pencil dot through each. Later sheets go on
+  with the dots centred, and at the end you dab blue over the dots.
+* **Window width**: every window is at least 2.5 mm wide (`MIN_WINDOW_MM`). Pink
+  slivers thinner than that are painted white with the lines next to them, or
+  stay blue next to a band.
+* **Islands**: some shading crescents sit fully inside a bubble window. Keep
+  them on the backing when weeding and transfer the sheet with transfer tape over
+  the whole sheet. The page description gives the count.
+* **Vinyl width**: the sheet is 12 in across, so with the default 10 mm vinyl
+  offset it needs vinyl at least 315 mm (about 13 in) wide. A 12 in roll is too
+  narrow.
 
 ### Thin water lines (widened to 4 mm)
 
 Water lines narrower than 4 mm in the picture are widened to 4 mm (a 4 mm disc
 rolled along the thin parts, growing into the pink and the bands, never into the
-foam). The tested picture had these:
+foam). With the water cropped, these remain on the tested picture, all on the
+middle canvas and mirrored left/right:
 
-| canvas | width in the picture | where (x, y in from the top left) |
-|---|---|---|
-| middle | 1.5 mm | the centre line (5.5, 12.5) |
-| middle | 2.9 mm | the long fan lines (3.5, 11.2) and (7.5, 11.2) |
-| middle | 3.0 mm | fan lines (3.1, 12.0), (7.9, 12.0), (5.2, 12.7), (5.8, 12.7) |
-| middle | 3.3 mm | inner lines under the centre bubble (5.3, 9.7), (5.7, 9.7) |
-| middle | 3.9 mm | (4.0, 9.5), (7.0, 9.5) |
-| left (and right, mirrored) | 1.8 mm | a short piece at (4.7, 9.6) |
-| left (and right) | 2.7-3.0 mm | the arcs at (10.4, 12.7) and (5.1, 13.6) |
+| width in the picture | where (x, y in from the canvas top left) |
+|---|---|
+| 2.7 mm | (1.9, 13.8), (9.1, 13.8) |
+| 3.1 mm | (5.3, 13.0), (5.7, 13.0) |
+| 3.5 mm | the long fan lines (2.7, 12.9), (8.3, 12.9) |
+| 3.8-3.9 mm | (1.4, 11.5), (9.6, 11.5), (5.2, 12.3), (5.8, 12.3), (5.5, 14.3) |
 
-`report.json` in the job folder lists them for any picture, with the other
-notes (specks dropped, slivers moved, star raised).
+The side canvases have no line under 4 mm left in view. `report.json` lists them
+for any picture, with the other notes (specks dropped, slivers moved, star
+size and place).
 
 ## Stencil pages
 
@@ -170,35 +169,53 @@ notes (specks dropped, slivers moved, star raised).
 | middle | ![](img/canvas-stencil-middle-1-water.png) | ![](img/canvas-stencil-middle-2-stars.png) | ![](img/canvas-stencil-middle-3-foam.png) |
 | right | ![](img/canvas-stencil-right-1-water.png) | ![](img/canvas-stencil-right-2-stars.png) | ![](img/canvas-stencil-right-3-foam.png) |
 
-The right pages are the left ones mirrored (x → 11 - x), written as separate
-pages so nothing has to be flipped at the cutter.
+Each preview shows the sheet on the left (the vinyl, the windows in the paint
+colour, the cut lines in red, the canvas edge dashed, the area past the edge in
+grey) and the canvas after that step on the right. The right pages are the left
+ones mirrored (x → 12 - x on the sheet), written as separate pages so nothing
+has to be flipped at the cutter.
 
 ## Cutting and painting
 
 * In vevor-pnc, pick a page (vinyl, no marks, true size). Load vinyl at least
-  12 in wide and set the origin at its top-left corner. With the default
-  10 mm offset the 11 in sheet needs 289 mm across.
+  13 in wide and set the origin at its top-left corner.
 * Weed the windows and the two small circles, keep the islands, and put transfer
-  tape over the whole sheet. Line the sheet edges up with the canvas edges,
-  burnish, and peel the tape.
+  tape over the whole sheet. Lay the sheet on the canvas with the canvas edges
+  along the corner ticks, burnish, peel the tape, and fold the margin down the
+  sides.
 * Seal the edges: a thin coat of the colour under the window edge (blue for
   stencils 1 and 2, blue and pink for 3, or clear matte medium), left to dry.
-  Then paint 2-3 thin coats, dabbing.
+  Then paint 2-3 thin coats, dabbing, carrying the paint over the canvas edge.
 * Peel when the last coat is touch dry but not hard (15-30 minutes for acrylic).
   Let it dry fully before the next sheet.
 
-`instructions.pdf` has the colour chips, the order, the technique and a
-picture per step for each canvas.
+`instructions.pdf` has the colour chips, the order, the technique and a picture
+per step for each canvas.
 
 ## Code, tests, pictures
 
 * `stickers/canvas.py`: `compose` (clusters, panels, warp, foam, stars),
-  `stencil_windows`, `write_project`, `Design` (all the layout numbers),
-  `demo_mockup()` (the drawn stand-in for tests: never commit a user's picture).
-* Tests: `tests/test_canvas_stencils.py` checks the 9 pages, cut paths within
-  11 x 14 in, windows off the border, no window under 2.5 mm, white lines at
-  least 4 mm, identical registration windows clear of the shapes, the right =
-  mirrored left, the foam heights at the edges, the stars clear of the foam,
-  uniform bubbles, and a cut of one page on the SimulatedCutter. It runs on the
-  stand-in, and also on the real picture when `$VEVOR_CANVAS_MOCKUP` is set.
+  `stencil_windows`, `write_project`, `Design` (the layout numbers and the wave
+  line: `all_bubbles`, `bubbles(canvas)`, `seam()`), `demo_mockup()` (the drawn
+  stand-in for tests: never commit a user's picture). The raster covers the
+  canvas plus `RASTER_MARGIN_IN`; cut paths are in sheet inches.
+* Tests: `tests/test_canvas_stencils.py` checks:
+  - the 9 pages, all vinyl;
+  - cut paths within 12 x 15 in;
+  - windows only in the canvas plus its 1/4 in bleed, with the water and foam
+    running past the canvas edges;
+  - 8 corner ticks, identical on every page, in the margin;
+  - foam in the lower ~40% of the canvas;
+  - no window under 2.5 mm;
+  - white lines at least 4 mm;
+  - identical registration circles inside the canvas, clear of the shapes;
+  - the right pages = the mirrored left ones;
+  - foam heights matching at the edges;
+  - stars clear of the foam;
+  - one bubble size, even spacing, slight tilt, about 3 whole bubbles per canvas
+    and the seam bubble shared;
+  - a cut of one page on the SimulatedCutter.
+
+  The tests run on the stand-in, and also on the real picture when
+  `$VEVOR_CANVAS_MOCKUP` is set.
 * Pictures: `scripts/canvas-pictures.py OUT_DIR [MOCKUP]`.
