@@ -1,4 +1,4 @@
-"""vevor-stickers CLI: cutout, sheet, jars, nouveau, trace, leaves, combine."""
+"""vevor-stickers CLI: cutout, sheet, jars, nouveau, trace, leaves, collection, combine."""
 import argparse
 import sys
 
@@ -97,6 +97,22 @@ def main(argv=None):
     lv.add_argument("--overwrite", action="store_true")
     lv.add_argument("--blank-preview", action="store_true")
 
+    co = sub.add_parser("collection", help="a sheet of decorative label pieces to three projects: one shape per "
+                                           "page, a mixed set (every name its own shape) and lid stickers")
+    co.add_argument("sheet", help="the collection picture (pieces on a plain paper background)")
+    co.add_argument("--names", help="label names, comma-separated (default: the eleven pantry names)")
+    co.add_argument("--names-file", help="one name per line")
+    co.add_argument("--paper", default="labels", choices=["labels", "cardstock-65lb"],
+                    help="half-letter label sheets (seam rule) or cardstock (default labels)")
+    co.add_argument("--font", help="marcellus (default), fondamento, or a TTF file")
+    co.add_argument("--tall-in", type=float, default=3.4, help="height of a tall label (default 3.4)")
+    co.add_argument("--wide-in", type=float, default=3.2, help="width of a horizontal label (default 3.2)")
+    co.add_argument("--slug", default="nouveau", help="folder name part: DATE-SLUG-labels-by-shape etc.")
+    co.add_argument("--jobs-dir")
+    co.add_argument("--date")
+    co.add_argument("--overwrite", action="store_true")
+    co.add_argument("--blank-preview", action="store_true")
+
     m = sub.add_parser("combine", help="copy existing job folders into one multi-page project "
                                        "(the originals stay)")
     m.add_argument("jobs", nargs="+", help="job folders, one page each")
@@ -125,6 +141,13 @@ def main(argv=None):
                                 name=a.name, slug=a.slug, jobs_dir=a.jobs_dir, date=a.date,
                                 overwrite=a.overwrite, blank_preview=a.blank_preview, single=a.single,
                                 overrides=leaves.parse_only(a.only), description=a.description)
+            return 0
+        if a.cmd == "collection":
+            from . import collection, leaves
+            names = leaves.read_names(a.names, a.names_file) if (a.names or a.names_file) else None
+            collection.make_projects(a.sheet, names, paper=a.paper, font=a.font, tall_in=a.tall_in,
+                                     wide_in=a.wide_in, slug_prefix=a.slug, jobs_dir=a.jobs_dir, date=a.date,
+                                     overwrite=a.overwrite, blank_preview=a.blank_preview)
             return 0
         if a.cmd == "combine":
             import datetime

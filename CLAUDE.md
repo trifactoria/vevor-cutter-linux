@@ -88,6 +88,13 @@ optical eye, no contour-cut support) from Linux.
   name, trace with `trace_image(keep_holes_near_top=True, bg_tol=10)` (the stem hole is cut, enlarged to 4 mm
   if under 3.5 mm, 2 mm of paper round it). One page per leaf type. `docs/leaf-labels.md`, tests
   `tests/test_leaves.py`, pictures `scripts/leaf-pictures.py OUT_DIR SHEET...`.
+- `stickers/collection.py`: `vevor-stickers collection SHEET.png [--names] [--paper labels|cardstock-65lb] [--font marcellus|fondamento|FILE]`:
+  a sheet of separate decorative pieces to three new projects: `nouveau-labels-by-shape` (a page per label shape, all names),
+  `nouveau-labels-mixed-set` (page A/B: every name its own shape, one sheet each, scaled together), `nouveau-lid-stickers`
+  (ornaments, flourishes, medallions). Split = paper colour flooded from the edge + watershed; plate by cream colour
+  (ellipse/pill/rounded-rect/lens/free); `trace_image(art_mask=)`; `quality_check` (no crossing, 1.5 mm margin, no tip under
+  1.5 mm). Marcellus bundled (OFL), ink #183E2E. `docs/collection-labels.md`, tests `tests/test_collection.py` (drawn sheet; the real
+  one from `$VEVOR_COLLECTION_SHEET` if present), pictures `scripts/collection-pictures.py OUT_DIR SHEET`.
 - `crafts/`: `vevor-crafts`, paper crafts as print-and-cut jobs (see
   `crafts/README.md`). Images and texts come from the user's own config
   directory, never from the repo.
