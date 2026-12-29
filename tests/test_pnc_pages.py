@@ -100,6 +100,23 @@ class PagesFormatTest(unittest.TestCase):
         self.assertEqual(c.pdf_page, 3)
         self.assertEqual(library.papers.paper_of(b.meta), "plain")
 
+    def test_page_groups_pass_through_and_are_optional(self):
+        (card,) = library.list_jobs(self.root)
+        self.assertTrue(all(p["group"] is None for p in card["pages"]))      # old projects: no groups
+        meta = json.loads((self.d / "job.json").read_text())
+        for pg, g in zip(meta["pages"], ("L", "L", "A")):
+            pg["group"] = g
+        meta["pages"][0]["group_title"] = "Letter L"
+        (self.d / "job.json").write_text(json.dumps(meta))
+        (card,) = library.list_jobs(self.root)
+        self.assertEqual([p["group"] for p in card["pages"]], ["L", "L", "A"])
+        self.assertEqual([p["group_title"] for p in card["pages"]], ["Letter L", "L", "A"])
+        self.assertEqual(library.resolve(self.d, "c").meta["group"], "A")
+        meta["pages"][0]["group"] = 7
+        (self.d / "job.json").write_text(json.dumps(meta))
+        with self.assertRaisesRegex(library.LibraryError, "group must be text"):
+            library.resolve(self.d)
+
     def test_bad_pages_are_errors(self):
         with self.assertRaisesRegex(library.LibraryError, "no page 'zz'"):
             library.resolve(self.d, "zz")

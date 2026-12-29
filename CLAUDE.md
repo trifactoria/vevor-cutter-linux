@@ -78,6 +78,12 @@ optical eye, no contour-cut support) from Linux.
 - `crafts/`: `vevor-crafts`, paper crafts as print-and-cut jobs (see
   `crafts/README.md`). Images and texts come from the user's own config
   directory, never from the repo.
+- `crafts/letters.py` + `letterparts.py`: `vevor-crafts letters TEXT`, large 3D paper letters (A-Z, 0-9;
+  Poppins Bold OFL in `crafts/fonts/`, outlines in `letter_glyphs.json` from
+  `scripts/make-letter-glyphs.py`). Per letter a page group (`group` / `group_title` page keys: the page
+  grid picks a group first): front, mirrored back, wall strips (segments <= 8.7 in, V-notch tabs) and
+  ribs on cardstock sheets. `docs/paper-letters.md`, tests `tests/test_crafts_letters.py`, picture
+  `scripts/letters-contact-sheet.py`.
 - Cutter facts used by pnc: usblp (`/dev/usb/lp*`) gives EIO, so raw libusb
   is used (interface 0, bulk OUT 0x02). There's no position readback, and the
   position survives reconnects. Machine +X is paper feed (down the page) and

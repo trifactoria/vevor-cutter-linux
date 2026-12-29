@@ -66,6 +66,9 @@
   .pagegrid { display:grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap:8px; margin-top:8px; }
   .pagebtn { display:flex; flex-direction:column; gap:4px; align-items:stretch; text-align:left; padding:6px; background:#fff; color:inherit; border:none; border-radius:10px; box-shadow:0 0 0 1px var(--line); font-weight:600; font-size:14px; }
   .pagebtn img { width:100%; aspect-ratio:8.5 / 11; object-fit:contain; background:#f6f6f3; border-radius:6px; display:block; }
+  .groupbar { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
+  .groupbtn { padding:6px 12px; min-width:40px; background:#fff; color:inherit; border:none; border-radius:999px; box-shadow:0 0 0 1px var(--line); font-weight:700; font-size:15px; }
+  .groupbtn.sel { box-shadow:0 0 0 3px var(--blue); background:#f2f7ff; }
   .pagebtn.sel { box-shadow:0 0 0 3px var(--blue); background:#f2f7ff; }
   .pagebtn .t { overflow-wrap:anywhere; }
   /* project */
@@ -203,6 +206,7 @@
       <p id="pDesc" style="font-size:17px; margin:6px 0 14px"></p>
       <div class="card" id="pPagesCard" style="display:none">
         <h3>Pick a page <span class="small" id="pPagesCount"></span></h3>
+        <div class="groupbar" id="pGroups" style="display:none" role="group" aria-label="Page groups"></div>
         <div class="pagegrid" id="pPages"></div>
         <div class="small" id="pPageNote" style="margin-top:8px"></div>
       </div>
@@ -578,9 +582,28 @@ async function loadProject(id, page) {
 }
 function renderPagePicker(j) {
   $("pPagesCard").style.display = j.pages.length > 1 ? "block" : "none";
-  $("pPagesCount").textContent = `${j.pages.length} pages: print and cut one`;
+  // pages may carry a group (e.g. one letter's sheets): pick the group first, then a page of it
+  const groups = [];
+  for (const p of j.pages) if (p.group && !groups.some(g => g.id === p.group)) groups.push({id: p.group, title: p.group_title || p.group});
+  const cur = j.pages.find(p => p.id === projPage);
+  const curGroup = groups.length && cur ? cur.group : null;
+  const shown = groups.length ? j.pages.filter(p => (p.group || null) === (curGroup || null)) : j.pages;
+  $("pPagesCount").textContent = groups.length
+    ? `${groups.length} groups, ${j.pages.length} pages: pick a group, then print and cut its pages`
+    : `${j.pages.length} pages: print and cut one`;
+  const gb = $("pGroups"); gb.innerHTML = "";
+  gb.style.display = groups.length ? "flex" : "none";
+  for (const g of groups) {
+    const b = document.createElement("button");
+    b.className = "groupbtn" + (g.id === curGroup ? " sel" : "");
+    b.setAttribute("aria-pressed", g.id === curGroup ? "true" : "false");
+    b.title = g.title;
+    b.textContent = g.id;
+    b.onclick = () => { projPage = j.pages.find(p => p.group === g.id).id; $("pResult").innerHTML = ""; renderProject(); };
+    gb.appendChild(b);
+  }
   const g = $("pPages"); g.innerHTML = "";
-  for (const p of j.pages) {
+  for (const p of shown) {
     const b = document.createElement("button");
     b.className = "pagebtn" + (p.id === projPage ? " sel" : "");
     b.setAttribute("aria-pressed", p.id === projPage ? "true" : "false");

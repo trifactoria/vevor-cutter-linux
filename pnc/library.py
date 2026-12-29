@@ -5,11 +5,13 @@ One folder per job, <YYYY-MM-DD>-<slug>/, holding job.json, print.pdf,
 cut.svg and preview.png (the format the sticker-sheet maker writes).
 
 A job may also hold several pages (variants, e.g. one sheet per style):
-job.json `pages: [{id, title, description, cut, print, print_page, preview,
+job.json `pages: [{id, title, description, group, group_title, cut, print, print_page, preview,
 paper, stickers, steps, marks_in}]`.  Every key of a page overrides the same
 key of the job; files are named relative to the job folder
 (pages/<id>/cut.svg), or `print_page` picks one page of a shared PDF.  A job
-without `pages` is one page and works as it always did.
+without `pages` is one page and works as it always did.  An optional `group`
+(+ `group_title`) puts pages in a group (one letter's sheets): the page picks a
+group first, then a page of it; pages without it show all together.
 
 Commands are run through an injectable runner, so the tests build the `lp`
 command without running it.
@@ -95,6 +97,9 @@ def pages_of(meta):
         if pid in seen:
             raise LibraryError(f"job.json: page id {pid!r} is used twice")
         seen.add(pid)
+        for key in ("group", "group_title"):
+            if pg.get(key) is not None and not isinstance(pg[key], str):
+                raise LibraryError(f"job.json: page {pid!r}: {key} must be text")
         n = pg.get("print_page")
         if n is not None and not (isinstance(n, int) and not isinstance(n, bool) and n >= 1):
             raise LibraryError(f"job.json: page {pid!r}: print_page must be a whole number from 1")
@@ -192,7 +197,10 @@ def _page_entry(d, full, pid):
     m, _ = page_meta(full, pid)
     paper = papers.paper_of(m)
     steps = m.get("steps")
+    group = m.get("group")
     return {"id": pid, "title": str(m.get("title") or pid), "description": str(m.get("description") or ""),
+            "group": str(group) if group else None,
+            "group_title": str(m.get("group_title") or group) if group else None,
             "paper": paper, "paper_label": papers.PAPERS[paper]["label"] if paper else None,
             "stickers": m.get("stickers"), "print_page": int(m.get("print_page") or 1),
             "steps": [str(x) for x in steps] if isinstance(steps, list) else [],

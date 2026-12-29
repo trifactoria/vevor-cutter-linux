@@ -4,6 +4,7 @@
   vevor-crafts flexagon    trihexaflexagons (two strips on one sheet)
   vevor-crafts dodeca      dodecahedron ornaments
   vevor-crafts all         all of the above
+  vevor-crafts letters TEXT   big 3D paper letters (A-Z, 0-9), one project with a page group per letter
 
 Images: --images FILE (role -> path JSON), default
 ~/.config/vevor-crafts/images.json; --synthetic uses drawn stand-ins.
@@ -19,7 +20,40 @@ from . import spec as specmod
 from .images import ROLES, ImageSet, config_path
 
 
+def letters_main(argv):
+    ap = argparse.ArgumentParser(prog="vevor-crafts letters",
+                                 description="Big 3D paper letters: front, back, wall strips and ribs on cardstock sheets.")
+    ap.add_argument("text", help="letters and digits to make (A-Z, 0-9; each distinct one once)")
+    ap.add_argument("--height", type=float, default=8.5, help="letter height in inches (default 8.5; wide letters shrink to fit)")
+    ap.add_argument("--depth", type=float, default=1.25, help="depth in inches (default 1.25)")
+    ap.add_argument("--ribs", type=int, default=3, help="rib scan lines per letter (default 3)")
+    ap.add_argument("--name", help="project name (default '3D paper letters: ...')")
+    ap.add_argument("--out", help="jobs folder (default $VEVOR_JOBS_DIR or ~/Stickers/jobs)")
+    ap.add_argument("--date", help="date prefix of the job folder (default today)")
+    ap.add_argument("--template-dir", help="also write every sheet as NAME.svg + NAME.pdf here")
+    a = ap.parse_args(argv)
+    if not 3.0 <= a.height <= 9.0:
+        ap.error("--height: 3 to 9 inches (a sheet is 11 in with the marks)")
+    if not 0.5 <= a.depth <= 3.0:
+        ap.error("--depth: 0.5 to 3 inches")
+    from . import letters
+    try:
+        folder, made = letters.build_project(a.text, out_dir=a.out, date=a.date, height=a.height, depth=a.depth,
+                                             ribs=a.ribs, name=a.name, template_dir=a.template_dir)
+    except (ValueError, letters.LayoutError) as e:
+        print(f"vevor-crafts letters: {e}", file=sys.stderr)
+        return 2
+    for L in made:
+        note = f" (scaled to {L.scale:.0%} to fit a sheet)" if L.scale < 1 else ""
+        print(f"{L.ch}: {L.height:.1f} x {L.width:.1f} in, {len(L.wall)} wall segments, {len(L.rib_pieces)} ribs{note}")
+    print(folder)
+    return 0
+
+
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] == "letters":
+        return letters_main(argv[1:])
     ap = argparse.ArgumentParser(prog="vevor-crafts", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("what", choices=["card-xmas", "flexagon", "dodeca", "all", "roles"])
