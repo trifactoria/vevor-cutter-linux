@@ -54,6 +54,10 @@ DEFAULTS = {
     # vinyl jobs: where the design goes, from the origin (mm, right and down)
     "vinyl_offset_mm": [10, 10],
     "weed_margin_mm": 3,
+    # duplex prints (guides on the back): null = the edge the job was made for (long for
+    # portrait letter); "long"/"short" overrides it, for a printer that turns the sheet
+    # the other way (the guides then come out upside down behind the pieces)
+    "duplex_edge": None,
 }
 
 

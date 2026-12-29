@@ -366,7 +366,8 @@ class PageUiTest(unittest.TestCase):
         self.assertIn('id="pPages"', HTML)
         self.assertIn("function renderPagePicker", HTML)
         self.assertIn('api("/api/load-job", {id: project.id, page: projPage})', HTML)
-        self.assertIn('api("/api/print", {id: project.id, page: projPage', HTML)
+        self.assertIn('api("/api/print-plan", {id: j.id, scope, page: projPage})', HTML)
+        self.assertIn('api("/api/print", {id: j.id, pages: b.pages', HTML)
 
     def test_library_card_shows_page_count_and_strip(self):
         self.assertIn("j.page_count > 1", HTML)

@@ -190,6 +190,12 @@ Only `print.pdf` changes: the cut files are byte for byte the same as without `-
 project stays as it was (give the patterned one its own `--slug`; the picture is copied into the job folder
 as `pattern.<ext>`, and `job.json` has a `pattern` entry).
 
+With a pattern the guides go on the back of the sheet (`--guides back`, the default with `--pattern`): `print.pdf`
+is the clean front (pattern and the four marks only) and `print-duplex.pdf` has the front and a back page with the
+names, numbers, fold lines and glue tabs, placed behind their pieces for a sheet turned on the long edge
+(`--duplex short` for the other edge). vevor-pnc prints it on both sides. `--guides front` gives the old single page
+with everything on top of the pattern. See [duplex-and-printing.md](duplex-and-printing.md).
+
 - **One printed sheet for the word.** The picture is tiled over word coordinates (inches from the first letter,
   up from the baseline), mirrored tiles (every second tile flipped, so no seam shows), `--pattern-scale` inches
   per picture (default 3).  Every face and wall uses the same plane, so the pattern runs on from one letter to

@@ -117,6 +117,28 @@ optical eye, no contour-cut support) from Linux.
   (byte-identical). `demo_pattern()` is the drawn stand-in for tests and docs pictures (never commit a
   user's picture). `docs/paper-letters.md`, tests `tests/test_crafts_pattern.py`, pictures
   `scripts/letters-pattern-pictures.py`.
+- `crafts/duplex.py`: guides on the back. `letters --guides back|front` (back is the default with
+  `--pattern`) `--duplex long|short`: `print.pdf` = clean front (pattern + 4 marks only),
+  `print-duplex.pdf` = front + back page (outlines, hatched tabs, folds with mountain/valley swapped,
+  labels, "behind mark N"); flip long = (8.5 - x, y), short = (x, 11 - y); cut.svg unchanged.
+  job.json `duplex`, `guides`, page `print_duplex`. `write_job(duplex=)` / `vevor-crafts dodeca|card-xmas
+  --duplex long`. If a real print's back comes out turned 180 degrees, switch the edge (the page's "Flip on",
+  config `duplex_edge`). `docs/duplex-and-printing.md`, tests `tests/test_crafts_duplex.py`, pictures
+  `scripts/letters-duplex-pictures.py` (word "Lucky").
+- pnc printing by part and state: `library.print_plan(folder, scope=page|group|unprinted|all, page)`
+  (batches by paper in first-appearance order), `print_runs` (duplex files with `sides=two-sided-*-edge`,
+  several files in one lp job, shared-PDF pages as a page list), `/api/print-plan`, `/api/print` with
+  `pages` + `side` (duplex|front), `/api/page-state`, `/api/duplex-edge`. `pnc-state.json` in the job
+  folder (printed/cut ISO times per page, `_job` for one-page jobs; never in the repo:
+  `library.state_writable`): a print marks printed (not a dry run), a finished cut marks cut. Tests
+  `tests/test_pnc_printstate.py`.
+- `pnc/mark4.py`: "Move to expected mark 4". Completed, unrefused registrations with marks 1 and 4 record
+  the mark 1 -> mark 4 head movement, paper and page distance in `mark4-history.json` beside the config
+  (none without `cfg["_path"]`); prediction = per-axis median of the last 5 on the same paper (any paper
+  else), scaled by the page distance ratio, nominal layout without history. `Session.expected_mark4()`
+  (state `expected_mark4`, needs mark 1 set in this run + arrows confirmed), `goto_expected` /
+  `/api/goto-expected` (goto's bounds). Tests `tests/test_pnc_mark4.py`, screenshots
+  `scripts/pnc-duplex-screenshots.py`.
 - Cutter facts used by pnc: usblp (`/dev/usb/lp*`) gives EIO, so raw libusb
   is used (interface 0, bulk OUT 0x02). There's no position readback, and the
   position survives reconnects. Machine +X is paper feed (down the page) and

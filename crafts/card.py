@@ -413,7 +413,7 @@ def cover_instructions(spec=None):
     return S.done()
 
 
-def build(images, out_dir=None, date=None, dpi=DPI, spec=None):
+def build(images, out_dir=None, date=None, dpi=DPI, spec=None, duplex=None):
     spec = spec or CardSpec()
     page, sheet, lay = render_card(images, dpi, spec)
     card = write_job(
@@ -425,7 +425,7 @@ def build(images, out_dir=None, date=None, dpi=DPI, spec=None):
                "are slits and figure outlines (open along the figure's base); vevor-pnc skips the green "
                "fold lines. The slits cross y = 5.5 on purpose: no label seam on cardstock."),
         instructions=card_instructions(page, sheet, lay, spec), date=date, out_dir=out_dir, dpi=dpi,
-        paper="cardstock-80lb",
+        paper="cardstock-80lb", duplex=duplex,
         description="A pop-up Christmas card: the figures stand up on steps when the card opens.",
         steps=["Print on 80 lb cardstock, one side, actual size.",
                "Cut through (slits and figure outlines; the green fold lines are not cut).",

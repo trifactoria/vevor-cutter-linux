@@ -10,7 +10,7 @@ from pathlib import Path
 
 import re
 
-from . import affine, config as cfgmod, hpgl, library, papers, svgjob, toolpath
+from . import affine, config as cfgmod, hpgl, library, mark4, papers, svgjob, toolpath
 from .usbcutter import CutterError, SimulatedCutter, UsbCutter, device_present
 
 NEAR_STOP_MM = 2.0
@@ -54,6 +54,7 @@ class Session:
         self.page_title = None
         self.pdf_page = 1
         self.job_meta = {}
+        self.duplex = None
         self.paper = None
         self.vinyl = False
         self.vinyl_opts = self._vinyl_defaults()
@@ -84,6 +85,9 @@ class Session:
         self.last_cut = None
         self.job = None
         self.job_error = None
+        # mark 4 prediction: the history file beside the config; the entry this sheet recorded
+        self.history_path = mark4.history_path(cfg)
+        self._mark4_entry = None
         self._log_fh = None
         if log:
             d = self.state_dir / "sessions"
@@ -154,6 +158,7 @@ class Session:
         self.pdf_path = pdf_path or ref.pdf
         self.job_folder = ref.folder
         self.job_meta = ref.meta
+        self.duplex = ref.duplex if ref.pdf_duplex else None
         self.paper = "vinyl" if vinyl else papers.paper_of(ref.meta)
         self.vinyl = self.paper == "vinyl"
         if self.vinyl:
@@ -173,6 +178,7 @@ class Session:
             self.marks_override = None
             self.marks_units = []
             self.registered_marks = set()
+            self._mark4_entry = None
             self.mode = None
             self.last_drift = None
             self.calibration_note = None
@@ -394,6 +400,66 @@ class Session:
                           residuals_mm=met.get("residuals_mm"), refusals=met["refusals"])
                 if self.mode == "full":
                     self._save_calibration(t, met)
+                if not met["refusals"]:
+                    self._record_mark4()
+
+    def _record_mark4(self):
+        """A completed registration with marks 1 and 4 set in this run: keep the head's movement from
+        mark 1 to mark 4 for the next sheet's prediction (one entry per sheet: setting a mark again
+        replaces it)."""
+        if self.n_marks != 4 or not self.registration_complete() or not {1, 4} <= self.registered_marks:
+            return
+        p1, p4 = self.job.marks[0], self.job.marks[3]
+        m1, m4 = self.marks_units[0], self.marks_units[3]
+        try:
+            e = mark4.record(self.history_path, self.paper, (p4[0] - p1[0], p4[1] - p1[1]),
+                             (m4[0] - m1[0], m4[1] - m1[1]), mode=self.mode, job=self.job_id,
+                             replace=self._mark4_entry)
+        except OSError as err:
+            self._log("mark4-history-error", error=str(err))
+            return
+        self._mark4_entry = e["t"]
+        self._log("mark4-history", **e)
+
+    def expected_mark4(self):
+        """Where mark 4 should be, from mark 1 as set in this run: {"units", "move_units", "source",
+        "runs", "text", "in_bounds"}; None until mark 1 is set (and the arrows are confirmed), when
+        mark 4 is already set, or on a sheet without 4 marks."""
+        if not self.job or self.vinyl or self.n_marks != 4 or not self.mode:
+            return None
+        if 1 not in self.registered_marks or self.marks_units[0] is None or self.marks_units[3] is not None:
+            return None
+        if not self.orientation_confirmed:
+            return None
+        p1, p4 = self.job.marks[0], self.job.marks[3]
+        dxp, dyp = p4[0] - p1[0], p4[1] - p1[1]
+        pr, pd = cfgmod.page_vectors(self.cfg)
+        k = self.upm
+        nominal = ((dxp * pr[0] + dyp * pd[0]) * k, (dxp * pr[1] + dyp * pd[1]) * k)
+        pred = mark4.predict(mark4.load(self.history_path), self.paper, (dxp, dyp), nominal)
+        m1 = self.marks_units[0]
+        mv = pred["move_units"]
+        units = (m1[0] + mv[0], m1[1] + mv[1])
+        right, down = mark4.page_components(mv, pr, pd, k)
+        b = self.bounds_units()
+        n = pred["runs"]
+        basis = {"history": f"based on the last {n} run{'s' if n != 1 else ''} on this paper",
+                 "history-any-paper": f"based on the last {n} run{'s' if n != 1 else ''} (other papers)",
+                 "nominal": "no history yet: from the page layout"}[pred["source"]]
+        return {"units": list(units), "move_units": mv, "source": pred["source"], "runs": n,
+                "right_mm": round(right, 2), "down_mm": round(down, 2),
+                "text": f"{basis}: {mark4.describe(right, down)}",
+                "in_bounds": b[0] <= units[0] <= b[2] and b[1] <= units[1] <= b[3]}
+
+    def goto_expected(self, n=4):
+        """Move to the predicted mark 4 (from mark 1 as set in this run); then fine tune and Set mark."""
+        if n != 4:
+            raise SessionError("only mark 4 has a learnt prediction")
+        e = self.expected_mark4()
+        if e is None:
+            raise SessionError("Move to expected mark 4 needs mark 1 set in this run (and the arrows confirmed)")
+        self._log("goto-expected", n=4, units=e["units"], source=e["source"], runs=e["runs"])
+        self.goto(*e["units"])
 
     def _save_calibration(self, t, met):
         """After a good full registration on a 4-mark sheet, keep the machine
@@ -867,6 +933,19 @@ class Session:
             self.last_cut = {"kind": kind, "status": status, "sent": self.progress[0], "total": len(lines)}
             self._log("cut-end", **self.last_cut)
             self._say(f"{kind}: {status}", "info" if status == "done" else "warn")
+            if kind == "cut" and status == "done":
+                self._mark_cut()
+
+    def _mark_cut(self):
+        """A finished cut marks its page cut in the job folder's pnc-state.json (not for built-in or demo
+        projects in the repo, nor for an SVG without a job folder)."""
+        if not self.job_folder or not library.state_writable(self.job_folder):
+            return
+        try:
+            library.set_state(self.job_folder, [self.page_id], "cut", library.now_iso())
+            self._log("page-state", page=self.page_id, key="cut", value=True)
+        except (library.LibraryError, OSError) as e:
+            self._log("page-state-error", error=str(e))
 
     def stop(self):
         self.stop_flag.set()
@@ -901,6 +980,7 @@ class Session:
                 "page": self.page_id,
                 "page_title": self.page_title,
                 "pdf_page": self.pdf_page,
+                "duplex": self.duplex,
                 "kind": self.job_meta.get("kind"),
                 "paper": papers.info(self.paper),
                 "vinyl": self.vinyl,
@@ -927,6 +1007,7 @@ class Session:
             "required_marks": req,
             "next_mark": nxt,
             "near_targets": {str(n): self.near_target(n) for n in range(2, n_marks + 1)},
+            "expected_mark4": self.expected_mark4(),
             "predicted": {str(n): self.predicted(n) for n in range(1, n_marks + 1)} if t else {},
             "transform": t.to_dict() if t else None,
             "metrics": self.metrics(),

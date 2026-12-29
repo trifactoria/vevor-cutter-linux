@@ -55,6 +55,8 @@ class JobRef:
     page: str = None                           # id of the chosen page (None: job has no pages)
     page_title: str = None
     pdf_page: int = 1                          # 1-based page of `pdf` to print
+    pdf_duplex: str = None                     # front + back (guides) PDF, printed on both sides
+    duplex: str = None                         # the edge it is made for: long | short
 
 
 def _read_meta(folder):
@@ -78,6 +80,22 @@ def _in_folder(folder, name, default):
     if Path(folder).resolve() not in p.parents:
         raise LibraryError(f"job.json names {name!r}, which is outside the job folder")
     return p
+
+
+DUPLEX_EDGES = ("long", "short")
+
+
+def _duplex_of(folder, meta):
+    """(print_duplex path or None, edge or None) of a merged page meta: a job written with the guides
+    on the back has print_duplex (front + back PDF) and duplex (long | short)."""
+    name = meta.get("print_duplex")
+    if not name:
+        return None, None
+    p = _in_folder(folder, name, "print-duplex.pdf")
+    if not p.exists():
+        return None, None
+    edge = meta.get("duplex") if meta.get("duplex") in DUPLEX_EDGES else "long"
+    return p, edge
 
 
 def pages_of(meta):
@@ -137,9 +155,11 @@ def resolve(path, page=None):
             raise LibraryError(f"{p}: no {svg.name}")
         pdf = _in_folder(p, meta.get("print"), "print.pdf")
         prev = _in_folder(p, meta.get("preview"), "preview.png")
+        dup, edge = _duplex_of(p, meta)
         return JobRef(str(svg), str(pdf) if pdf.exists() else None, str(p),
                       str(prev) if prev.exists() else None, meta, pid,
-                      meta.get("title") if pid else None, int(meta.get("print_page") or 1))
+                      meta.get("title") if pid else None, int(meta.get("print_page") or 1),
+                      str(dup) if dup else None, edge)
     if not p.exists():
         raise LibraryError(f"{p}: not found")
     folder = p.parent if (p.parent / "job.json").exists() else None
@@ -178,9 +198,13 @@ def _entry(d, job_id):
         entry["has_print"] = _in_folder(d, meta.get("print"), "print.pdf").exists()
         entry["has_cut"] = _in_folder(d, meta.get("cut"), "cut.svg").exists()
         entry["has_instructions"] = _in_folder(d, meta.get("instructions"), "instructions.pdf").exists()
+        entry["duplex"] = _duplex_of(d, meta)[1]
+        state = read_state(d)
+        entry["state_writable"] = state_writable(d)
+        entry.update(_state_of(state, None))
         pages = pages_of(full)
         if pages:
-            entry["pages"] = [_page_entry(d, full, pg["id"]) for pg in pages]
+            entry["pages"] = [_page_entry(d, full, pg["id"], state) for pg in pages]
             entry["page_count"] = len(pages)
             entry["stickers"] = sum(x["stickers"] or 0 for x in entry["pages"]) or None
     except LibraryError as e:
@@ -192,13 +216,14 @@ def _entry(d, job_id):
     return entry
 
 
-def _page_entry(d, full, pid):
+def _page_entry(d, full, pid, state=None):
     """One page of a job as the page picker shows it."""
     m, _ = page_meta(full, pid)
     paper = papers.paper_of(m)
     steps = m.get("steps")
     group = m.get("group")
     return {"id": pid, "title": str(m.get("title") or pid), "description": str(m.get("description") or ""),
+            "duplex": _duplex_of(d, m)[1], **_state_of(state or {}, pid),
             "group": str(group) if group else None,
             "group_title": str(m.get("group_title") or group) if group else None,
             "paper": paper, "paper_label": papers.PAPERS[paper]["label"] if paper else None,
@@ -271,6 +296,172 @@ def job_folder(job_id, root=None):
     return d
 
 
+# ---------------------------------------------------------------- printed / cut state
+
+STATE_FILE = "pnc-state.json"
+STATE_KEYS = ("printed", "cut")
+JOB_KEY = "_job"                     # the state key of a job without pages
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+def state_writable(folder):
+    """The state lives in the job folder; never in the repo (built-in projects, demo jobs)."""
+    try:
+        f = Path(folder).resolve()
+    except OSError:
+        return False
+    return f != REPO_ROOT and REPO_ROOT not in f.parents
+
+
+def read_state(folder):
+    """<job>/pnc-state.json -> {"pages": {page id or "_job": {"printed": ISO time, "cut": ISO time}}}.
+    A missing or broken file is an empty state."""
+    try:
+        with open(Path(folder) / STATE_FILE) as fh:
+            st = json.load(fh)
+    except (OSError, ValueError):
+        return {"pages": {}}
+    if not isinstance(st, dict) or not isinstance(st.get("pages"), dict):
+        return {"pages": {}}
+    return st
+
+
+def _state_of(state, pid):
+    rec = (state.get("pages") or {}).get(pid or JOB_KEY) or {}
+    return {k: rec.get(k) if isinstance(rec.get(k), str) else None for k in STATE_KEYS}
+
+
+def set_state(folder, page_ids, key, when):
+    """Mark pages printed or cut (`when`: an ISO time) or not (`when` None).  page_ids: page ids, or
+    [None] for a job without pages.  Unknown page ids are an error.  Written atomically."""
+    if key not in STATE_KEYS:
+        raise LibraryError(f"state must be one of {', '.join(STATE_KEYS)}")
+    folder = Path(folder)
+    if not state_writable(folder):
+        raise LibraryError("this project is part of the tool: its printed/cut state is not kept")
+    full = _read_meta(folder) or {}
+    known = {pg["id"] for pg in pages_of(full)}
+    st = read_state(folder)
+    for pid in page_ids:
+        if known and pid not in known:
+            raise LibraryError(f"no page {pid!r} in this job")
+        if not known and pid not in (None, ""):
+            raise LibraryError(f"this job has no pages (asked for {pid!r})")
+        rec = st["pages"].setdefault(pid or JOB_KEY, {})
+        if when:
+            rec[key] = when
+        else:
+            rec.pop(key, None)
+    st["pages"] = {k: v for k, v in st["pages"].items() if v}
+    tmp = folder / (STATE_FILE + ".tmp")
+    with open(tmp, "w") as fh:
+        json.dump(st, fh, indent=2)
+        fh.write("\n")
+    os.replace(tmp, folder / STATE_FILE)
+    return st
+
+
+def now_iso():
+    import time
+    return time.strftime("%Y-%m-%dT%H:%M:%S")
+
+
+# ---------------------------------------------------------------- print plans
+
+SCOPES = ("page", "group", "unprinted", "all")
+
+
+def print_plan(folder, scope="page", page=None):
+    """What a Print button prints, in order: {"scope", "group", "group_title", "pages": [page entries],
+    "batches": [{"paper", "paper_label", "pages": [ids], "sheets"}], "duplex"}.
+
+    page: the picked page (scope page; scope group takes its group).  unprinted: every page without a
+    printed date.  Pages are batched by paper, in the order each paper first appears (faces on 80 lb,
+    then walls on 100 lb), keeping the page order inside a batch: one lp job per batch, with a pause
+    between batches to load the other paper."""
+    if scope not in SCOPES:
+        raise LibraryError(f"scope must be one of {', '.join(SCOPES)}")
+    folder = Path(folder)
+    full = _read_meta(folder) or {}
+    state = read_state(folder)
+    pages = pages_of(full)
+    if not pages:
+        entries = [dict(_one_page_entry(folder, full, state), id=None)]
+        group = None
+    else:
+        entries = [_page_entry(folder, full, pg["id"], state) for pg in pages]
+        cur = next((e for e in entries if e["id"] == page), None) if page not in (None, "") else entries[0]
+        if cur is None:
+            raise LibraryError(f"no page {page!r} in this job")
+        group = cur["group"] if scope == "group" else None
+        if scope == "page":
+            entries = [cur]
+        elif scope == "group":
+            entries = [e for e in entries if e["group"] == cur["group"]] if cur["group"] else [cur]
+        elif scope == "unprinted":
+            entries = [e for e in entries if not e["printed"]]
+    entries = [e for e in entries if e["has_print"]]
+    batches = []
+    for e in entries:
+        b = next((b for b in batches if b["paper"] == e["paper"]), None)
+        if b is None:
+            b = {"paper": e["paper"], "paper_label": e["paper_label"], "pages": [], "sheets": 0}
+            batches.append(b)
+        b["pages"].append(e["id"])
+        b["sheets"] += 1
+    group_title = next((e["group_title"] for e in entries if e.get("group") == group), None) if group else None
+    edges = {e["duplex"] for e in entries}
+    return {"scope": scope, "group": group, "group_title": group_title, "pages": entries, "batches": batches,
+            "duplex": edges.pop() if len(edges) == 1 else None, "sheets": len(entries)}
+
+
+def _one_page_entry(d, meta, state):
+    paper = papers.paper_of(meta)
+    return {"title": str(meta.get("name") or d.name), "group": None, "group_title": None,
+            "paper": paper, "paper_label": papers.PAPERS[paper]["label"] if paper else None,
+            "has_print": _in_folder(d, meta.get("print"), "print.pdf").exists(),
+            "duplex": _duplex_of(d, meta)[1], **_state_of(state, None)}
+
+
+def print_runs(folder, page_ids, side="duplex", edge=None):
+    """The lp runs for these pages, in order: [{"files": [pdf, ...], "pages": [n, ...] or None,
+    "sides": CUPS sides value or None, "page_ids": [...]}].
+
+    side "duplex": a page with a print-duplex.pdf prints it on both sides (`edge` overrides the edge the
+    job was made for: the switch for a printer that turns the sheet the other way); "front": the
+    front-only print.pdf.  Pages of one shared PDF (print_page) go as one run with a page list;
+    whole files in a row with the same sides go as one run of several files (one lp job)."""
+    if side not in ("duplex", "front"):
+        raise LibraryError("side must be duplex or front")
+    if edge is not None and edge not in DUPLEX_EDGES:
+        raise LibraryError("duplex edge must be long or short")
+    folder = Path(folder)
+    items = []
+    for pid in page_ids:
+        ref = resolve(folder, pid)
+        if side == "duplex" and ref.pdf_duplex:
+            items.append((ref.pdf_duplex, None, "two-sided-" + (edge or ref.duplex) + "-edge", pid))
+        elif ref.pdf:
+            # a page range only for a page of a shared PDF (print_page); a page's own PDF prints whole
+            items.append((ref.pdf, ref.pdf_page if ref.page and ref.meta.get("print_page") else None, None, pid))
+        else:
+            raise LibraryError(f"page {pid!r} has no print PDF" if pid else "this job has no print PDF")
+    runs = []
+    for pdf, n, sides, pid in items:
+        last = runs[-1] if runs else None
+        if last and last["sides"] == sides:
+            if n is None and last["pages"] is None:
+                last["files"].append(pdf)
+                last["page_ids"].append(pid)
+                continue
+            if n is not None and last["pages"] is not None and last["files"] == [pdf]:
+                last["pages"].append(n)
+                last["page_ids"].append(pid)
+                continue
+        runs.append({"files": [pdf], "pages": None if n is None else [n], "sides": sides, "page_ids": [pid]})
+    return runs
+
+
 # ---------------------------------------------------------------- commands
 
 def default_runner(cmd, timeout=30):
@@ -321,10 +512,15 @@ def media_choices(printer, runner=None):
     return [DEFAULT_MEDIA] + [v for v in photo if v != DEFAULT_MEDIA]
 
 
+SIDES = ("one-sided", "two-sided-long-edge", "two-sided-short-edge")
+
+
 def print_command(pdf, printer=DEFAULT_PRINTER, quality="High", media=DEFAULT_MEDIA, copies=1,
-                  page=None):
+                  page=None, sides=None):
     """The `lp` command for a label sheet: letter, actual size, colour.
-    page: print only this (1-based) page of the PDF."""
+    pdf: one file or a list (one lp job of several documents, printed in order).
+    page: print only this (1-based) page of the PDF, or a list of pages.
+    sides: two-sided-long-edge / two-sided-short-edge for a duplex PDF (front, back)."""
     if quality not in QUALITIES:
         raise LibraryError(f"quality must be one of {', '.join(QUALITIES)}")
     if not OPTION_RE.match(str(media)):
@@ -339,28 +535,40 @@ def print_command(pdf, printer=DEFAULT_PRINTER, quality="High", media=DEFAULT_ME
         raise LibraryError("copies must be 1-10")
     only = []
     if page is not None:
-        if not isinstance(page, int) or isinstance(page, bool) or page < 1:
-            raise LibraryError("page must be a whole number from 1")
-        only = ["-o", f"page-ranges={page}"]
+        pages = page if isinstance(page, (list, tuple)) else [page]
+        for n in pages:
+            if not isinstance(n, int) or isinstance(n, bool) or n < 1:
+                raise LibraryError("page must be a whole number from 1")
+        if not pages:
+            raise LibraryError("no page to print")
+        only = ["-o", "page-ranges=" + ",".join(str(n) for n in pages)]
+    two = []
+    if sides is not None:
+        if sides not in SIDES:
+            raise LibraryError(f"sides must be one of {', '.join(SIDES)}")
+        two = ["-o", f"sides={sides}"]
+    files = [str(p) for p in (pdf if isinstance(pdf, (list, tuple)) else [pdf])]
+    if not files:
+        raise LibraryError("nothing to print")
     return ["lp", "-d", printer, "-n", str(copies),
             "-o", "PageSize=Letter", "-o", "print-scaling=none",
             "-o", f"cupsPrintQuality={quality}", "-o", "ColorModel=RGB",
-            "-o", f"MediaType={media}", *only, str(pdf)]
+            "-o", f"MediaType={media}", *only, *two, *files]
 
 
 JOB_ID_RE = re.compile(r"request id is (\S+)")
 
 
 def print_pdf(pdf, printer=DEFAULT_PRINTER, quality="High", media=DEFAULT_MEDIA, copies=1,
-              runner=None, allowed_media=None, page=None):
-    """Send the PDF to the printer.  Returns {"job_id", "command", "output"};
-    raises LibraryError with lp's message on failure."""
-    pdf = Path(pdf)
-    if not pdf.is_file():
-        raise LibraryError(f"{pdf}: no print PDF")
+              runner=None, allowed_media=None, page=None, sides=None):
+    """Send the PDF (or a list of PDFs, one job) to the printer.  Returns {"job_id", "command",
+    "output"}; raises LibraryError with lp's message on failure."""
+    for f in (pdf if isinstance(pdf, (list, tuple)) else [pdf]):
+        if not Path(f).is_file():
+            raise LibraryError(f"{f}: no print PDF")
     if allowed_media is not None and media not in allowed_media:
         raise LibraryError(f"media type {media!r} is not one of {', '.join(allowed_media)}")
-    cmd = print_command(pdf, printer, quality, media, copies, page)
+    cmd = print_command(pdf, printer, quality, media, copies, page, sides)
     try:
         code, out, err = (runner or default_runner)(cmd)
     except (OSError, subprocess.SubprocessError) as e:

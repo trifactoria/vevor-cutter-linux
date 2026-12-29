@@ -71,6 +71,18 @@
   .groupbtn.sel { box-shadow:0 0 0 3px var(--blue); background:#f2f7ff; }
   .pagebtn.sel { box-shadow:0 0 0 3px var(--blue); background:#f2f7ff; }
   .pagebtn .t { overflow-wrap:anywhere; }
+  .pagebtn .st { display:flex; gap:3px; flex-wrap:wrap; min-height:18px; }
+  .sb { font-size:11px; font-weight:700; padding:1px 6px; border-radius:8px; white-space:nowrap; }
+  .sb.printed { background:#e8eefc; color:#1f4fb8; }
+  .sb.cut { background:var(--ok-soft); color:var(--ok); }
+  .groupbtn .gs { font-size:11px; font-weight:600; color:var(--mute); margin-left:4px; }
+  .pstate { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:8px; font-size:14px; }
+  .pstate button { padding:4px 10px; font-size:13px; }
+  .printbtns { display:grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap:8px; margin-top:10px; }
+  .printbtns button { text-align:left; }
+  .printbtns button small { display:block; font-size:12px; color:var(--mute); font-weight:400; }
+  .expect4 { background:var(--blue-soft); border:1px solid #c9d7fb; border-radius:10px; padding:8px 12px; margin:8px 0; text-align:center; }
+  .expect4 button { margin:4px 0; }
   /* project */
   .two { display:grid; grid-template-columns: minmax(260px, 420px) minmax(0, 1fr); gap:22px; align-items:start; }
   .flowgrid { display:grid; grid-template-columns: minmax(280px, 1fr) minmax(0, 520px); gap:18px; align-items:start; }
@@ -209,6 +221,7 @@
         <div class="groupbar" id="pGroups" style="display:none" role="group" aria-label="Page groups"></div>
         <div class="pagegrid" id="pPages"></div>
         <div class="small" id="pPageNote" style="margin-top:8px"></div>
+        <div class="pstate" id="pState"></div>
       </div>
       <div class="card" id="pLoad">
         <h3>Paper to load</h3>
@@ -247,9 +260,22 @@
             <label class="f">Copies <input type="number" id="optCopies" min="1" max="10" value="1" style="width:64px"></label>
           </div>
           <div class="small" id="printerName"></div>
+          <div class="info" id="pDuplex" style="display:none; margin-top:8px">
+            <b>Prints both sides</b>: the pattern on the front, the guides on the back. Put the sheet in as usual.
+            <div class="row" style="margin-bottom:0">
+              <label class="f"><input type="checkbox" id="optFrontOnly"> Front only</label>
+              <label class="f">Flip on <select id="optEdge"><option value="long">long edge</option><option value="short">short edge</option></select></label>
+            </div>
+            <div class="small" id="pEdgeNote"></div>
+          </div>
+          <div class="printbtns" id="pPrintBtns">
+            <button id="btnPrint">Print this page</button>
+            <button id="btnPrintGroup">Print this letter</button>
+            <button id="btnPrintRest">Print everything not yet printed</button>
+            <button id="btnPrintAll">Print all</button>
+          </div>
         </div>
         <div class="row" style="margin-top:12px">
-          <button id="btnPrint">Print</button>
           <button id="btnOpen">Open folder</button>
           <button class="primary big" id="btnCutProj">Cut →</button>
         </div>
@@ -356,6 +382,10 @@
           <div class="small" id="calStatus" style="margin-top:6px"></div>
           <div class="slot" data-jog></div>
           <div class="row" style="justify-content:center"><button class="primary big" id="btnSetMark">Set mark 1</button></div>
+          <div class="expect4" id="expect4" style="display:none">
+            <button class="big" id="btnExpect4">Move to expected mark 4</button>
+            <div class="small" id="expect4Text"></div>
+          </div>
           <table id="marks"></table>
           <div id="calNote" style="margin-top:6px"></div>
         </div>
@@ -562,8 +592,13 @@ function fillSelect(sel, values, keep) {
 function printResult(r) {
   if (r.error) return `<span class=bad>Print failed: ${esc(r.error)}</span>`;
   const p = r.print;
-  if (p.dry_run) return `<span class=warn>Dry run:</span> <code>${esc(p.command.join(" "))}</code>`;
-  return `<span class=good>Sent to the printer</span>, job ${esc(p.job_id || "(no id)")}.`;
+  if (p.dry_run) return `<span class=warn>Dry run:</span> ` + (p.commands || [p.command]).map(c => `<code>${esc(c.join(" "))}</code>`).join("<br>");
+  return `<span class=good>Sent to the printer</span>, job ${esc(p.job_id || "(no id)")}${p.duplex ? " (both sides)" : ""}.`;
+}
+function shortDate(iso) { return iso ? iso.slice(5, 10) : ""; }
+function stateBadges(p) {
+  return (p.printed ? `<span class="sb printed" title="printed ${esc(p.printed.replace("T", " "))}">printed ${esc(shortDate(p.printed))}</span>` : "")
+    + (p.cut ? `<span class="sb cut" title="cut ${esc(p.cut.replace("T", " "))}">cut ${esc(shortDate(p.cut))}</span>` : "");
 }
 function trueSizeHtml(ts) {
   if (!ts) return `<div class="note">Not calibrated yet: vinyl cuts use ${S ? fmt(S.config.units_per_mm, 1) : "40"} units/mm on both axes, so they can come out taller, wider or skewed. Run <a href="#/project/builtin-calibrate-size">Calibrate size</a> once.</div>`;
@@ -597,8 +632,10 @@ function renderPagePicker(j) {
     const b = document.createElement("button");
     b.className = "groupbtn" + (g.id === curGroup ? " sel" : "");
     b.setAttribute("aria-pressed", g.id === curGroup ? "true" : "false");
-    b.title = g.title;
-    b.textContent = g.id;
+    const gp = j.pages.filter(p => p.group === g.id);
+    const np = gp.filter(p => p.printed).length, nc = gp.filter(p => p.cut).length;
+    b.title = `${g.title}: ${gp.length} pages, ${np} printed, ${nc} cut`;
+    b.innerHTML = esc(g.id) + (nc === gp.length ? '<span class="gs">✂ all</span>' : np ? `<span class="gs">${np}/${gp.length}</span>` : "");
     b.onclick = () => { projPage = j.pages.find(p => p.group === g.id).id; $("pResult").innerHTML = ""; renderProject(); };
     gb.appendChild(b);
   }
@@ -607,7 +644,8 @@ function renderPagePicker(j) {
     const b = document.createElement("button");
     b.className = "pagebtn" + (p.id === projPage ? " sel" : "");
     b.setAttribute("aria-pressed", p.id === projPage ? "true" : "false");
-    b.innerHTML = (p.has_preview ? `<img loading="lazy" alt="" src="${previewUrl(j.id, p.id)}">` : "") + `<span class="t">${esc(p.title)}</span>`;
+    b.innerHTML = (p.has_preview ? `<img loading="lazy" alt="" src="${previewUrl(j.id, p.id)}">` : "") + `<span class="t">${esc(p.title)}</span>`
+      + `<span class="st">${stateBadges(p)}</span>`;
     b.onclick = () => { projPage = p.id; $("pResult").innerHTML = ""; renderProject(); };
     g.appendChild(b);
   }
@@ -638,17 +676,100 @@ function renderProject() {
   $("pRuler").open = j.kind === "test-square";
   const vinyl = paperKey === "vinyl";
   $("pPrintBox").style.display = vinyl ? "none" : "block";
-  $("btnPrint").style.display = vinyl ? "none" : "";
+  $("pPrintBtns").style.display = vinyl ? "none" : "";
+  const multi = j.pages.length > 1;
+  const groupPages = pg && pg.group ? j.pages.filter(p => p.group === pg.group) : [];
+  const unprinted = j.pages.filter(p => !p.printed && p.has_print);
+  const sheets = n => `${n} sheet${n === 1 ? "" : "s"}`;
   $("btnPrint").disabled = !cur.has_print;
-  $("btnPrint").textContent = pg && j.pages.length > 1 ? `Print “${pg.title}”` : "Print";
+  $("btnPrint").innerHTML = (multi ? "Print this page" : "Print") + (multi ? `<small>${esc(pg.title)}</small>` : "");
   $("btnPrint").title = cur.has_print ? "" : "no print.pdf in the job";
+  $("btnPrintGroup").style.display = groupPages.length > 1 ? "" : "none";
+  if (groupPages.length > 1) $("btnPrintGroup").innerHTML = `Print this ${esc(groupWord(j))}<small>${esc(pg.group_title || pg.group)}: ${sheets(groupPages.length)}</small>`;
+  $("btnPrintRest").style.display = multi ? "" : "none";
+  $("btnPrintRest").disabled = !unprinted.length;
+  $("btnPrintRest").innerHTML = `Print everything not yet printed<small>${unprinted.length ? sheets(unprinted.length) : "all pages are printed"}</small>`;
+  $("btnPrintAll").style.display = multi ? "" : "none";
+  $("btnPrintAll").innerHTML = `Print all<small>${sheets(j.pages.filter(p => p.has_print).length)}</small>`;
+  const anyDuplex = !vinyl && (pg ? !!pg.duplex : !!j.duplex);
+  $("pDuplex").style.display = anyDuplex ? "block" : "none";
+  if (anyDuplex) {
+    const jobEdge = (pg ? pg.duplex : j.duplex) || "long", over = S && S.config.duplex_edge;
+    $("optEdge").value = over || jobEdge;
+    $("pEdgeNote").textContent = (over && over !== jobEdge ? `Changed from the job's ${jobEdge} edge. ` : `The job was made for the ${jobEdge} edge. `)
+      + "If the guides come out upside down behind the pieces, switch this and print again.";
+  }
+  renderPageState(j, pg);
   $("btnCutProj").textContent = pg && j.pages.length > 1 ? `Cut “${pg.title}” →` : "Cut →";
   $("printerName").textContent = "Printer: " + LIB.printer + (LIB.dry_run ? " (dry run: lp is not run)" : "") + ". Letter, actual size, colour."
     + (pg && pg.print_page > 1 ? ` Prints page ${pg.print_page} of the job's PDF only.` : "");
   if (!$("optQuality").options.length) { fillSelect($("optQuality"), LIB.qualities, "High"); fillSelect($("optMedia"), LIB.media, "Stationery"); }
   render();
 }
-$("btnPrint").onclick = async () => { $("pResult").innerHTML = "Printing…"; $("pResult").innerHTML = printResult(await api("/api/print", {id: project.id, page: projPage, ...printOpts()})); };
+function groupWord(j) { return j.pages.some(p => (p.group_title || "").startsWith("Letter ")) ? "letter" : "group"; }
+function renderPageState(j, pg) {
+  const box = $("pState"), cur = pg || j;
+  // under the page picker for multi-page jobs, else under the print buttons
+  const home = $(j.pages.length > 1 ? "pPagesCard" : "pActions");
+  if (box.parentNode !== home) home.appendChild(box);
+  if (!j.state_writable) { box.innerHTML = ""; return; }
+  const when = iso => esc(iso.replace("T", " ").slice(0, 16));
+  const part = (key, done, notDone) => cur[key]
+    ? `<span class="sb ${key}">${done} ${when(cur[key])}</span><button data-k="${key}" data-v="0">Mark as not ${key}</button>`
+    : `<span class="small">${notDone}</span><button data-k="${key}" data-v="1">Mark as ${key}</button>`;
+  box.innerHTML = part("printed", "Printed", "Not printed yet") + part("cut", "Cut", "Not cut yet");
+  for (const b of box.querySelectorAll("button")) b.onclick = async () => {
+    const r = await api("/api/page-state", {id: j.id, page: pg ? pg.id : null, key: b.dataset.k, value: b.dataset.v === "1"});
+    if (!r.error) await refreshProject();
+  };
+}
+async function refreshProject() {
+  const r = await fetch("/api/library/" + encodeURIComponent(project.id));
+  const j = await r.json();
+  if (!j.error && project && j.id === project.id) { project = j; renderProject(); }
+}
+function printSide() { return $("pDuplex").style.display !== "none" && $("optFrontOnly").checked ? "front" : "duplex"; }
+async function runPrint(scope) {
+  // a print never touches the cutter: it only sends PDFs to lp
+  const j = project;
+  const plan = (await api("/api/print-plan", {id: j.id, scope, page: projPage})).plan;
+  if (!plan) return;
+  if (!plan.batches.length) { $("pResult").innerHTML = "Nothing to print: every page is printed already."; return; }
+  const both = plan.duplex && printSide() === "duplex";
+  const sheets = n => `${n} sheet${n === 1 ? "" : "s"}`;
+  const what = scope === "page" ? (plan.pages[0].title || j.name) : scope === "group" ? (plan.group_title || plan.group)
+    : scope === "unprinted" ? "everything not yet printed" : "all pages";
+  const papers = plan.batches.map(b => `${b.paper_label || "paper not set"}`);
+  let html = `<div class="confirmjob">Print <b>${esc(j.name)}</b><br><b>${esc(what)}</b>: ${sheets(plan.sheets)}, ${esc(papers.join(" then "))}</div>`;
+  if (plan.batches.length > 1)
+    html += "<p><b>Load the right paper.</b> It prints in " + plan.batches.length + " parts, with a stop between them to change the paper:</p><ol>"
+      + plan.batches.map(b => `<li>${sheets(b.sheets)} on <b>${esc(b.paper_label || "paper not set")}</b></li>`).join("") + "</ol>";
+  else html += `<p>Load ${sheets(plan.sheets)} of <b>${esc(papers[0])}</b>.</p>`;
+  html += both ? `<p>Prints both sides (flip on the ${esc(plan.edge || "long")} edge): put the sheets in as usual.</p>` : "";
+  if (!await confirmDlg("Print", html, plan.batches.length > 1 ? "Print part 1" : `Print ${sheets(plan.sheets)}`)) return;
+  const out = [];
+  for (let i = 0; i < plan.batches.length; i++) {
+    const b = plan.batches[i];
+    if (i > 0 && !await confirmDlg("Change the paper",
+        `<div class="confirmjob">Part ${i + 1} of ${plan.batches.length}: load ${sheets(b.sheets)} of <b>${esc(b.paper_label || "paper not set")}</b></div><p>Wait for part ${i} to finish printing first.</p>`,
+        `Print part ${i + 1}`)) { out.push(`<span class=warn>Stopped before part ${i + 1}.</span>`); break; }
+    $("pResult").innerHTML = out.join("<br>") + (out.length ? "<br>" : "") + `Printing part ${i + 1}…`;
+    const r = await api("/api/print", {id: j.id, pages: b.pages, side: printSide(), ...printOpts()});
+    out.push((plan.batches.length > 1 ? `Part ${i + 1}: ` : "") + printResult(r));
+    if (r.error) break;
+  }
+  $("pResult").innerHTML = out.join("<br>");
+  await refreshProject();
+}
+$("btnPrint").onclick = () => runPrint("page");
+$("btnPrintGroup").onclick = () => runPrint("group");
+$("btnPrintRest").onclick = () => runPrint("unprinted");
+$("btnPrintAll").onclick = () => runPrint("all");
+$("optEdge").onchange = async () => {
+  const pg = project.pages.find(p => p.id === projPage), jobEdge = (pg ? pg.duplex : project.duplex) || "long";
+  await api("/api/duplex-edge", {edge: $("optEdge").value === jobEdge ? null : $("optEdge").value});
+  renderProject();
+};
 $("btnOpen").onclick = async () => { const r = await api("/api/open-folder", {id: project.id}); $("pResult").textContent = r.error ? "" : "Opened " + r.opened; };
 $("btnCutProj").onclick = async () => {
   const r = await api("/api/load-job", {id: project.id, page: projPage});
@@ -733,6 +854,7 @@ function stepDirection(s, j) {
     case "arrows": return "Press → and ↓ once each (10 mm). Does the head move that way, as you look at the sheet?";
     case "register":
       if (!S.mode) return "Choose Quick or Full, then put the blade tip on each crosshair and set it.";
+      if (nm === 4 && S.expected_mark4) return "Tap “Move to expected mark 4”, fine tune the tip onto the centre of mark 4 (bottom-right, pulsing on the preview), then press Set mark 4.";
       if (nm) return `Jog the tip onto the centre of mark ${nm} (${CORNERS[nm]}, pulsing on the preview), then press Set mark ${nm}.`;
       return S.metrics && S.metrics.refusals.length ? "The marks don't agree: see below, fix the mark, then go on." : "Registered. Check the numbers, then go on.";
     case "drift": return "Optional: checks that the paper does not slip. The head runs between marks 1 and 4 and stops over mark 1. Still on the cross?";
@@ -782,6 +904,7 @@ $("btnPoke").onclick = async () => {
   if (!S.poke_confirmed && !await confirmDlg("Poke", "The blade goes down and up at the current position. Use it on a crosshair centre to check alignment: the dot should land on the crossing.", "Poke")) return;
   api("/api/poke", {confirm: true});
 };
+$("btnExpect4").onclick = async () => { await api("/api/goto-expected", {n: 4}); step = 1; renderJogSteps(); };
 $("btnSetMark").onclick = async () => { if (!S.next_mark) return; await api("/api/mark", {n: S.next_mark}); step = 10; renderJogSteps(); };
 function paperName(j) { return j.paper ? j.paper.label : "paper not set in the job"; }
 async function cutFlow(pen) {
@@ -815,7 +938,7 @@ $("btnPrintCur").onclick = async () => {
   if (!LIB) await getLib();
   if (!$("optQuality").options.length) { fillSelect($("optQuality"), LIB.qualities, "High"); fillSelect($("optMedia"), LIB.media, "Stationery"); }
   $("printCur").innerHTML = "Printing…";
-  $("printCur").innerHTML = printResult(await api("/api/print", {current: true, ...printOpts()}));
+  $("printCur").innerHTML = printResult(await api("/api/print", {current: true, side: $("optFrontOnly").checked ? "front" : "duplex", ...printOpts()}));
 };
 
 // ------------------------------------------------------------ preview
@@ -1004,6 +1127,14 @@ function render() {
     const nm = S.next_mark, req = S.required_marks || [];
     $("btnSetMark").textContent = !S.mode ? "Choose Quick or Full" : (nm ? `Set mark ${nm}` : "Marks set ✓");
     $("btnSetMark").disabled = !connected || busy || !nm;
+    // mark 1 set in this run, mark 4 not yet: jump to where mark 4 should be, then fine tune
+    const e4 = S.expected_mark4;
+    $("expect4").style.display = e4 && nm === 4 ? "block" : "none";
+    if (e4) {
+      $("btnExpect4").disabled = !connected || busy || !e4.in_bounds;
+      $("expect4Text").innerHTML = esc(e4.text.charAt(0).toUpperCase() + e4.text.slice(1)) + ". Then fine tune with the arrows and set mark 4."
+        + (e4.in_bounds ? "" : " <span class=bad>Outside the allowed area: jog there instead.</span>");
+    }
     const res = (S.metrics && S.metrics.residuals_mm) || null;
     const lim = S.config.residual_limit_mm;
     const mt = $("marks");
@@ -1066,6 +1197,7 @@ function render() {
   // more
   $("moreFiles").style.display = j.folder || j.pdf ? "flex" : "none";
   $("btnOpenCur").disabled = !j.folder; $("btnPrintCur").disabled = !j.pdf;
+  $("btnPrintCur").textContent = j.duplex && !$("optFrontOnly").checked ? "Print (both sides)" : "Print";
   $("logpath").textContent = S.log ? "Session log: " + S.log : "";
   renderPreview();
 }

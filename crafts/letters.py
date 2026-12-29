@@ -22,6 +22,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw
 
+from . import duplex as dx
 from . import fontglyphs as fg
 from . import instructions as ins
 from . import letterparts as lp
@@ -303,15 +304,44 @@ def _dashed(d, a, b, fill, width, on, off):
         t = t1 + off
 
 
-def render_sheet(sheet, footer, extra=None, dpi=DPI, pattern=None, owners=None):
+def sheet_guides(sheet):
+    """The guides of a nested sheet (outlines, glue tabs, folds, labels) in front page inches, for the
+    back page of a duplex print."""
+    g = dx.Guides()
+    for pl in sheet.placed:
+        g.outlines += pl.cuts()
+        g.tabs += [[pl.xf(p) for p in t] for t in pl.piece.tabs]
+        g.folds += [([pl.xf(p) for p in pts], kind) for pts, kind in pl.piece.folds]
+        for x, y, text, size, ang, col in pl.piece.labels:
+            q = pl.xf((x, y))
+            g.labels.append((q[0], q[1], text, size, ang + pl.extra_angle(), col))
+    return g
+
+
+def render_back(sheet, footer, extra=None, dpi=DPI, edge=dx.DEFAULT_EDGE, title=None):
+    """The back page of a sheet printed duplex: every guide, behind its piece after the flip."""
+    return sheet_guides(sheet).back_page(edge, dpi, title=title, footer=footer, extra=extra)
+
+
+def render_sheet(sheet, footer, extra=None, dpi=DPI, pattern=None, owners=None, guides="front"):
     """The print page (green folds, grey glue shading, labels, marks) and the CutSheet.
     pattern (a pattern.Pattern) paints the faces and the walls first; owners maps id(piece) to
-    (Letter, pen_x) so each piece finds its place in the word.  The cut paths do not depend on it."""
+    (Letter, pen_x) so each piece finds its place in the word.  The cut paths do not depend on it.
+    guides="back": the page has only the pattern and the marks (the guides go on render_back's page)."""
     page = new_page(dpi=dpi)
     d = ImageDraw.Draw(page)
     cs = CutSheet()
     if pattern is not None:
         pat.paint_sheet(page, sheet.placed, owners or {}, pattern, dpi)
+    if guides == "back":
+        for pl in sheet.placed:
+            pid = pl.piece.id
+            for pts, kind in pl.piece.folds:
+                cs.fold([pl.xf(p) for p in pts], kind, f"{pid}-fold-{len(cs.folds) + 1}")
+            for k, c in enumerate(pl.cuts()):
+                cs.cut(c, True, pid if k == 0 else f"{pid}-hole{k}")
+        draw_crosshairs(page, dpi)
+        return page, cs
     tab_mask = Image.new("L", page.size, 0)
     md = ImageDraw.Draw(tab_mask)
     for pl in sheet.placed:
@@ -525,9 +555,14 @@ def layout_glyph(parts, split=True):
     return out
 
 
-def glyph_pages(glyph, depth, dpi=DPI, split=True, pattern=None):
-    """[(page id, title, description, print image, CutSheet, sheet, kind)] for one glyph.
-    pattern: a pattern.Pattern printed on the faces and walls (word coordinates: glyph.pen_x)."""
+def glyph_pages(glyph, depth, dpi=DPI, split=True, pattern=None, guides=None, edge=dx.DEFAULT_EDGE):
+    """[(page id, title, description, print image, CutSheet, sheet, kind, back image or None)] for one
+    glyph.  pattern: a pattern.Pattern printed on the faces and walls (word coordinates: glyph.pen_x).
+    guides: "front" (labels, folds and glue shading on the printed page) or "back" (a clean front and a
+    second page with the guides, flipped on `edge`); default back with a pattern, front without."""
+    guides = guides or ("back" if pattern is not None else "front")
+    if guides not in ("front", "back"):
+        raise ValueError("guides must be front or back")
     sheets = layout_glyph(glyph.parts, split)
     owners = {id(p): (L, glyph.pen_x) for L in glyph.parts for p in L.pieces}
     n = len(sheets)
@@ -549,10 +584,14 @@ def glyph_pages(glyph, depth, dpi=DPI, split=True, pattern=None):
                 page.paste(im, (int(1.05 * dpi), int(10.0 * dpi)))
                 put_text(page, (1.05 + im.width / dpi + 1.9, 10.28), "Glue order: wall to the front, ribs, back last.",
                          0.1, 0, (110, 110, 110), dpi, kind="sans")
-        page, cs = render_sheet(sh, footer, extra, dpi, pattern=pattern, owners=owners)
+        page, cs = render_sheet(sh, footer, extra, dpi, pattern=pattern, owners=owners, guides=guides)
+        back = None
+        if guides == "back":
+            back = render_back(sh, footer, extra, dpi, edge,
+                               title=f"BACK of {glyph.ch} sheet {i} of {n}: the guides. This side goes inside.")
         title = f"{glyph.ch}: sheet {i} of {n} ({sheet_contents(sh)})"
         desc = f"{', '.join(p.piece.id for p in sh.placed)}"
-        out.append((f"{glyph.page_tag}-sheet-{i}", title, desc, page, cs, sh, kind))
+        out.append((f"{glyph.page_tag}-sheet-{i}", title, desc, page, cs, sh, kind, back))
     return out
 
 
@@ -571,10 +610,21 @@ PAGE_STEPS = [
     "Fold the tabs back and the wall at every green crease, then glue with PVA (see the instructions).",
 ]
 
+PAGE_STEPS_DUPLEX = [
+    "Print this page on both sides (vevor-pnc's Print does it: print-duplex.pdf, flipped on the long edge), "
+    "at 100 %, on the cardstock the page asks for. The front has only the pattern and the four marks; the "
+    "back has the piece names, numbers, fold lines and glue tabs.",
+    "Load the sheet front (pattern) up, register the four crosshairs and cut: only the outline is cut.",
+    "Turn the pieces over: score every green line on the back with an empty ballpoint pen against a ruler. "
+    "Seen from the back: solid = valley (fold toward you), dashed = mountain.",
+    "Fold the tabs and the wall, then glue with PVA (see the instructions). The guides stay inside.",
+]
+
 JOB_STEPS_PATTERN = [
     "Pick a letter, then a sheet. Each letter has a few sheets: front and back (80 lb), the wall strips and "
     "ribs (100 lb cover). The faces and the outside of the wall strips carry the pattern.",
-    "Print each sheet at 100 %, register the marks, cut.",
+    "Print each sheet at 100 %, register the marks, cut. Printed both sides, the pattern is on the front and "
+    "every guide (names, numbers, fold lines, glue tabs) on the back: print one letter first and check it.",
     "Score and fold the green lines, then glue: wall to the front face, ribs inside, the back last. Keep the "
     "wall strips in order around the letter: the pattern runs on from one to the next.",
     "Seal the outside with thinned PVA if you like. No painting needed.",
@@ -971,13 +1021,21 @@ def word_page(word, table):
 
 def build_project(text, out_dir=None, date=None, height=8.5, depth=DEFAULT_DEPTH, ribs=3, name=None, dpi=DPI,
                   paper=None, template_dir=None, log=None, font=None, min_feature=DEFAULT_MIN_FEATURE_MM,
-                  thin="thicken", slug=None, pattern=None, pattern_scale=pat.DEFAULT_SCALE_IN):
+                  thin="thicken", slug=None, pattern=None, pattern_scale=pat.DEFAULT_SCALE_IN, guides=None,
+                  duplex=dx.DEFAULT_EDGE):
     """Write one project folder with a page group per distinct glyph.  Returns (folder, letters)
     where letters lists every part's Letter; the Word is folder-independent and on `build_project.word`.
     paper=None puts faces on 80 lb and walls and ribs on 100 lb sheets; a paper name puts everything
     on that paper (pieces mixed).
     pattern: an image file printed on the outside (faces and walls), tiled over the whole word as one
-    sheet, mirrored tiles, pattern_scale inches per picture.  The cut files do not change."""
+    sheet, mirrored tiles, pattern_scale inches per picture.  The cut files do not change.
+    guides: "back" puts the labels, fold lines and glue shading on a second page (print-duplex.pdf:
+    front, back; print.pdf stays the clean front), "front" keeps them on the printed page; default
+    back with a pattern, front without.  duplex: the edge the printer turns the sheet on (long | short)."""
+    dx.check_edge(duplex)
+    guides = guides or ("back" if pattern is not None else "front")
+    if guides not in ("front", "back"):
+        raise ValueError("--guides: front or back")
     if slug and not re.fullmatch(r"[a-z0-9][a-z0-9-]*", slug):
         raise ValueError("--slug: lower-case letters, digits and dashes")
     pt = pat.Pattern(pattern, pattern_scale) if pattern is not None else None
@@ -994,24 +1052,29 @@ def build_project(text, out_dir=None, date=None, height=8.5, depth=DEFAULT_DEPTH
     table = {}
     for g in word.glyphs:
         split = paper is None
-        made = glyph_pages(g, depth, dpi, split=split, pattern=pt)
+        made = glyph_pages(g, depth, dpi, split=split, pattern=pt, guides=guides, edge=duplex)
         table[g.ch] = {"faces": sum(1 for t in made if t[6] == "faces"),
                        "structure": sum(1 for t in made if t[6] == "structure"), "total": len(made)}
-        for pid, title, desc, page, cs, sh, kind in made:
+        for pid, title, desc, page, cs, sh, kind, back in made:
             d = folder / "pages" / pid
             d.mkdir(parents=True, exist_ok=True)
             save_pdf(d / "print.pdf", [page], dpi)
             (d / "cut.svg").write_text(cs.svg(folds=True))
             preview(page, cs).save(d / "preview.png", optimize=True)
             pg_paper = paper or (FACE_PAPER if kind == "faces" else WALL_PAPER)
-            pages.append({
+            entry = {
                 "id": pid, "title": title, "description": desc, "paper": pg_paper,
                 "group": g.ch, "group_title": f"Letter {g.ch}",
                 "cut": f"pages/{pid}/cut.svg", "print": f"pages/{pid}/print.pdf",
                 "preview": f"pages/{pid}/preview.png", "stickers": len(sh.placed),
-                "marks_in": [list(m) for m in MARKS_IN], "steps": PAGE_STEPS})
+                "marks_in": [list(m) for m in MARKS_IN], "steps": PAGE_STEPS}
+            if back is not None:
+                dx.write_duplex(d / "print-duplex.pdf", page, back, dpi)
+                entry["print_duplex"] = f"pages/{pid}/print-duplex.pdf"
+                entry["steps"] = PAGE_STEPS_DUPLEX
+            pages.append(entry)
             if template_dir:
-                export_template(None, pid, page, cs, template_dir)
+                export_template(None, pid, page, cs, template_dir, back=back)
     folder.mkdir(parents=True, exist_ok=True)
     word_preview(word, pattern=pt).save(folder / "word-preview.png", optimize=True)
     word_oblique(word, pattern=pt).save(folder / "word-assembled.png", optimize=True)
@@ -1041,6 +1104,10 @@ def build_project(text, out_dir=None, date=None, height=8.5, depth=DEFAULT_DEPTH
            "min_feature_mm": min_feature, "thin": thin, "warnings": warns, "sheets": table,
            "word_preview": "word-preview.png",
            "steps": JOB_STEPS if pt is None else JOB_STEPS_PATTERN, "pages": pages}
+    if guides == "back":
+        # vevor-pnc prints print_duplex on both sides (lp -o sides=two-sided-<duplex>-edge)
+        job["duplex"] = duplex
+        job["guides"] = "back"
     if pt is not None:
         job["pattern"] = {"file": pat_file, "scale_in": pt.scale_in, "effective_dpi": round(pt.native_dpi)}
         job["notes"] += (f" Pattern {pat_file}, {pt.scale_in:g} in per picture, printed on the faces and wall "
@@ -1049,11 +1116,12 @@ def build_project(text, out_dir=None, date=None, height=8.5, depth=DEFAULT_DEPTH
     return folder, letters_
 
 
-def export_template(letter, pid, page, cs, folder):
+def export_template(letter, pid, page, cs, folder, back=None):
     """The same geometry as a sellable template: one SVG (cut red, fold green, marks blue) and one
-    print PDF per sheet, named after the letter and the sheet."""
+    print PDF per sheet, named after the letter and the sheet (two pages, front and back, when the
+    guides are on the back)."""
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     (folder / f"{pid}.svg").write_text(cs.svg(folds=True))
-    save_pdf(folder / f"{pid}.pdf", [page])
+    save_pdf(folder / f"{pid}.pdf", [page] if back is None else [page, back])
     return folder / f"{pid}.svg", folder / f"{pid}.pdf"
