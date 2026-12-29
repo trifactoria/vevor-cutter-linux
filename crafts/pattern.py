@@ -155,12 +155,11 @@ def paint_piece(page, pl, letter, pen_x, pattern, dpi):
         return [((x * dpi - rx0) * ss, (y * dpi - ry0) * ss) for x, y in pts]
     cuts = pl.cuts()
     md.polygon(poly(cuts[0]), fill=255)
-    if piece.kind == "wall":
-        for t in piece.tabs:
-            md.polygon(poly([pl.xf(p) for p in t]), fill=0)
-    else:
+    if piece.kind != "wall":
         for hole in cuts[1:]:
             md.polygon(poly(hole), fill=0)
+    for t in piece.tabs:                       # glue tabs and face flaps stay plain (they go inside)
+        md.polygon(poly([pl.xf(p) for p in t]), fill=0)
     mask = mask.resize((rx1 - rx0, ry1 - ry0), Image.BOX)
     page.paste(Image.fromarray(colours), (rx0, ry0), mask)
 

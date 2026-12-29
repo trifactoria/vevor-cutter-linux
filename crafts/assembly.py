@@ -118,16 +118,30 @@ def map_numbers(letter):
 
 def describe(letter, piece):
     """One line for the parts page."""
+    flaps = bool(piece.tabs) and piece.kind in ("front", "back")
     if piece.kind == "front":
-        return "front face. Lies pattern side DOWN; the wall glues onto this side first"
+        return ("front face. Lies pattern side DOWN; the wall glues onto this side first" +
+                ("; its flaps fold up along the straight edges" if flaps else ""))
     if piece.kind == "back":
-        return "back face (mirror shape). Goes on LAST, pattern side up"
+        return ("back face (mirror shape). Goes on LAST, pattern side up" +
+                ("; its flaps fold down inside the wall" if flaps else ""))
     if piece.kind == "wall":
         nums = wall_anchors(letter)[piece.id]
         ring = letter.outline.rings[piece.meta["ring"]]
         where = "" if len(letter.outline.rings) == 1 else f" ({ring.name})"
         pts = f"points {nums[0]}-{nums[-1]}" if len(nums) > 1 else (f"point {nums[0]}" if nums else "no point")
-        return (f"wall strip{where}, {pts}, {piece.meta['body']:.1f} in + tab J{piece.meta['joint_end']}, "
+        glue = ""
+        if "glue" in piece.meta:
+            g = piece.meta["glue"]
+            bits = []
+            if g["teeth"]:
+                bits.append(f"{g['teeth']} V tabs")
+            if g["long"]:
+                bits.append(f"{g['long']} long tab{'s' if g['long'] > 1 else ''}")
+            if g["flap_in"] > 0.05:
+                bits.append(f"{g['flap_in']:.1f} in on face flaps")
+            glue = " (" + ", ".join(bits) + ")" if bits else ""
+        return (f"wall strip{where}, {pts}, {piece.meta['body']:.1f} in + tab J{piece.meta['joint_end']}{glue}, "
                 f"100 lb")
     rib = piece.meta["rib"]
     return (f"rib across the letter {rib['y']:.1f} in up, tabs toward the "
@@ -235,9 +249,49 @@ def _outward(ring, s):
     return (x, y), d, (d[1], -d[0])           # material on the left: outward is the right normal
 
 
+FLAP_COL = (60, 110, 190)          # face flaps on the map (blue band inside the outline)
+TOOTH_COL = (225, 140, 40)         # V tabs and long tabs of the wall strip (orange teeth inside the outline)
+
+
+def draw_glue(d, letter, v):
+    """tabs="v": how each stretch is glued, drawn just inside the outline: a blue band where the faces
+    have flaps, the wall's teeth (folded flat, true shape) in orange elsewhere."""
+    o = letter.outline
+    band = max(4, v.k * 0.07)
+    for ring, plan in zip(o.rings, letter.v_plan):
+        for f in plan.flaps:
+            a, b = f["s0"], f["s1"]
+            n = max(2, int((b - a) / 0.04))
+            inner, outer = [], []
+            for i in range(n + 1):
+                (x, y), _, nrm = _outward(ring, a + (b - a) * i / n)
+                p = v.P((x, y))
+                nn = v.V((-nrm[0], -nrm[1]))
+                outer.append((p[0] + nn[0] * 2, p[1] + nn[1] * 2))
+                inner.append((p[0] + nn[0] * (2 + band), p[1] + nn[1] * (2 + band)))
+            d.polygon(outer + inner[::-1], fill=FLAP_COL)
+        for sp in plan.spans:
+            d.polygon([v.P(p) for p in lp.tab_polygon(ring, sp)], fill=TOOTH_COL, outline=(150, 85, 20))
+
+
+def glue_legend(letter, width=600, size=17):
+    """A one-line picture: blue = face flaps, orange = V tabs on the strip."""
+    img = Image.new("RGB", (width, size + 14), "white")
+    d = ImageDraw.Draw(img)
+    d.rectangle([4, 6, 40, 6 + size * 0.6], fill=FLAP_COL)
+    _text(d, (48, 2), "face flaps (fold up, glue to the inside of the wall)", size)
+    x = 48 + font("sans", size).getlength("face flaps (fold up, glue to the inside of the wall)") + 24
+    for i in range(3):
+        bx = x + i * 14
+        d.polygon([(bx, 8 + size * 0.6), (bx + 3, 6), (bx + 9, 6), (bx + 12, 8 + size * 0.6)], fill=TOOTH_COL)
+    _text(d, (x + 48, 2), "V tabs on the strip (fold onto the face)", size)
+    return img
+
+
 def draw_map(letter, k=110, strips=True, ribs=True, numbers=True, arrows=True, joints=True, face_fill=FACE,
-             highlight=None, num_size=None):
-    """(image, View): the top view with strip bands, joints, ribs and numbered points."""
+             highlight=None, num_size=None, glue=True):
+    """(image, View): the top view with strip bands, joints, ribs and numbered points (and, for
+    tabs="v", the face flaps and the strip's teeth: draw_glue)."""
     v = View(letter, k)
     img = Image.new("RGB", v.size, "white")
     d = ImageDraw.Draw(img)
@@ -289,6 +343,8 @@ def draw_map(letter, k=110, strips=True, ribs=True, numbers=True, arrows=True, j
                 if not _overlaps(bb, boxes):
                     break
             boxes.append(_label(d, c, p.id.split("-")[-1], int(k * 0.26), fill="white", bg=col))
+    if glue and letter.v_plan is not None:
+        draw_glue(d, letter, v)
     for r in o.rings:
         Q = [v.P(p) for p in r.pts]
         d.line(Q + Q[:1], fill=(60, 60, 60), width=lw, joint="curve")
@@ -377,10 +433,11 @@ def draw_map(letter, k=110, strips=True, ribs=True, numbers=True, arrows=True, j
 # ------------------------------------------------------------------ the open tray (3/4 view from above)
 
 def tray_view(letter, ppi, walls=None, ribs=False, back=None, lift=0.0, show_numbers=True, strip_names=False,
-              highlight=None, tilt=0.42, start=False):
+              highlight=None, tilt=0.42, start=False, flaps=False):
     """Cabinet view from above of the build: the front face lying pattern side down (mirrored outline),
     walls standing on it.  walls: None (all) or a list of wall ids; ribs: True for all or a list of ids;
-    back: None | "lifted" | "on" (the back face hovering above, or glued on)."""
+    back: None | "lifted" | "on" (the back face hovering above, or glued on); flaps: the front face's
+    flaps (tabs="v") folded up."""
     o = letter.outline
     D = letter.depth
     dxz, dyz = D * tilt, D * tilt
@@ -432,6 +489,20 @@ def tray_view(letter, ppi, walls=None, ribs=False, back=None, lift=0.0, show_num
             c = tuple(int(min(255, v * shade + (255 - v) * (0.0 if facing > 0 else 0.25))) for v in col)
             key = (o.width - (a[0] + b[0]) / 2) + (a[1] + b[1]) / 2
             quads.append((key, [S(*a), S(*b), S(b[0], b[1], D), S(a[0], a[1], D)], c, (S(a[0], a[1], D), S(b[0], b[1], D))))
+    if flaps and letter.v_plan is not None:            # the front face's flaps, folded up inside the wall
+        fh = lp.FLAP_IN
+        for ring, plan in zip(o.rings, letter.v_plan):
+            for f in plan.flaps:
+                a_, b_ = f["s0"], f["s1"]
+                n = max(2, int((b_ - a_) / 0.05))
+                pts = []
+                for i in range(n + 1):
+                    (x, y), t = ring.at(a_ + (b_ - a_) * i / n)
+                    pts.append((x - t[1] * 0.03, y + t[0] * 0.03))
+                for a, b in zip(pts, pts[1:]):
+                    key = (o.width - (a[0] + b[0]) / 2) + (a[1] + b[1]) / 2 + 0.01
+                    quads.append((key, [S(*a), S(*b), S(b[0], b[1], fh), S(a[0], a[1], fh)], (150, 180, 225),
+                                  (S(a[0], a[1], fh), S(b[0], b[1], fh))))
     rib_list = [] if not ribs else [rp for rp in letter.rib_pieces if ribs is True or rp.id in ribs]
     for rp in rib_list:
         rib = rp.meta["rib"]
@@ -618,7 +689,12 @@ def map_page(letter, footer, letter_title, pattern=None, origin=(0.0, 0.0), glyp
                        "strips run, from point 1.", font("sans", 15), side_w):
         S.d.text((sx, ty), ln, font=font("sans", 15), fill=SOFT)
         ty += 20
-    S.y += img.height + 16
+    S.y += img.height + 6
+    if letter.v_plan is not None:
+        S.img.paste(glue_legend(letter, ins.W - 2 * ins.M), (ins.M, S.y))
+        S.y += 36
+    else:
+        S.y += 10
     # strip table
     an = wall_anchors(letter)
     ends = rib_ends(letter)
@@ -633,13 +709,21 @@ def map_page(letter, footer, letter_title, pattern=None, origin=(0.0, 0.0), glyp
                 names.append(nm)
     f, fb = font("sans", 17), font("bold", 17)
     d = S.d
-    rows = [("strip", "points on it", "joint at its start", "tab at its end", "rib boxes")]
+    v_tabs = letter.v_plan is not None
+    rows = [("strip", "points on it", "joint at its start", "tab at its end", "rib boxes")
+            + (("glued by",) if v_tabs else ())]
     for p in letter.wall:
         nums = an[p.id]
-        rows.append((p.id, ", ".join(map(str, nums)) or "-", f"J{p.meta['joint_start']}",
-                     f"J{p.meta['joint_end']} (goes behind {next_strip(letter, p).id})",
-                     ", ".join(on_wall.get(p.id, [])) or "-"))
-    cols = [110, 170, 170, 330, 300]
+        row = (p.id, ", ".join(map(str, nums)) or "-", f"J{p.meta['joint_start']}",
+               f"J{p.meta['joint_end']} ({'' if v_tabs else 'goes '}behind {next_strip(letter, p).id})",
+               ", ".join(on_wall.get(p.id, [])) or "-")
+        if v_tabs:
+            g = p.meta["glue"]
+            bits = ([f"{g['teeth']} V"] if g["teeth"] else []) + ([f"{g['long']} long"] if g["long"] else []) \
+                + ([f"flaps {g['flap_in']:.1f} in"] if g["flap_in"] > 0.05 else [])
+            row += (", ".join(bits) or "-",)
+        rows.append(row)
+    cols = [110, 170, 170, 330, 300] if not v_tabs else [100, 140, 150, 220, 170, 300]
     rh = 26
     for i, row in enumerate(rows):
         y = S.y + i * rh
@@ -658,7 +742,9 @@ def map_page(letter, footer, letter_title, pattern=None, origin=(0.0, 0.0), glyp
     S.note(f"START at point 1 (joint J{start.meta['joint_start']}): {start.id} runs from there in the direction of "
            "the white arrows (clockwise in this mirrored view), then the next strip, and so on. The thick black "
            "line at each joint is where the previous strip's J tab hides behind the next one. Dotted brown "
-           "lines = ribs (small arrow: the side their face tabs point to).", size=16, colour=INK)
+           "lines = ribs (small arrow: the side their face tabs point to)." +
+           (" Blue = the faces' flaps glue that stretch (the strip has no tab there); orange = the strip's V "
+            "tabs, drawn folded onto the face." if v_tabs else ""), size=16, colour=INK)
     spots = spots_or_corners(letter, glyph)
     rest = spots
     if S.y < ins.H - ins.M - 230:
@@ -773,10 +859,21 @@ def steps_pages(letter, footer, letter_title, pattern=None, origin=(0.0, 0.0)):
     S = Page(f"{letter_title}: build it, step by step",
              "Pattern side = OUTSIDE on every piece, guide side (names, numbers) = INSIDE. Use PVA (white) glue, "
              "a thin line, press and hold or clip for a minute.", footer)
-    S.step("**Score and fold.** Guide side up, run an empty ballpoint pen along a ruler on every green line. "
-           "Wall strips: fold both long tab edges toward you (solid = valley, toward you; dashed = mountain, away). "
-           "Fold every short crease across the strip too, then flatten again. Ribs: fold all four tab edges toward "
-           "you. Faces have no folds.", diagram=fold_picture(letter), diagram_w=STEP_W)
+    v_tabs = letter.v_plan is not None
+    flaps = v_tabs and any(p.flaps for p in letter.v_plan)
+    if v_tabs:
+        S.step("**Score and fold.** Guide side up, run an empty ballpoint pen along a ruler on every green line. "
+               "Wall strips: fold both long edges toward you, every V tab and long tab with them (solid = valley, "
+               "toward you; dashed = mountain, away), and every short crease across the strip, then flatten "
+               "again. Do not cut extra tabs: the V cuts are already sized for each curve. Ribs: fold all four tab "
+               "edges toward you." + (" Faces: fold every flap along the straight edges toward you (the "
+                                      "guide side) and flatten again." if flaps else ""),
+               diagram=fold_picture(letter), diagram_w=STEP_W)
+    else:
+        S.step("**Score and fold.** Guide side up, run an empty ballpoint pen along a ruler on every green line. "
+               "Wall strips: fold both long tab edges toward you (solid = valley, toward you; dashed = mountain, "
+               "away). Fold every short crease across the strip too, then flatten again. Ribs: fold all four tab "
+               "edges toward you. Faces have no folds.", diagram=fold_picture(letter), diagram_w=STEP_W)
     order = []
     for ri, ws in ring_walls.items():
         chain = " + ".join(p.id.split("-")[-1] for p in ws)
@@ -787,17 +884,43 @@ def steps_pages(letter, footer, letter_title, pattern=None, origin=(0.0, 0.0)):
            "hidden behind). Glue on the tab's pattern side; strip ends meet edge to edge so the pattern runs on. "
            "All \"FRONT side\" edges on the same side.",
            diagram=join_picture(letter), diagram_w=STEP_W)
-    tv = tray_view(letter, 50, walls=[first.id], strip_names=True, start=True)
-    S.step(f"**Wall onto the front face.** Front face pattern side DOWN. Stand the band on it, its FRONT edge "
-           f"down, guide side facing in. Start at point 1 with the start of {first.id}; tabs go INSIDE the "
-           "outline onto the face. Match each number on the strip with the same number on the face and work a few "
-           "inches at a time around the letter. Close the last joint at the end.",
-           diagram=_fit(tv, STEP_W, 400), diagram_w=None)
+    tv = tray_view(letter, 50, walls=[first.id], strip_names=True, start=True, flaps=flaps)
+    if flaps:
+        S.step(f"**Wall onto the front face.** Front face pattern side DOWN, its flaps folded UP: they stand along "
+               f"the straight edges (blue on the map). Stand the band on the face, its FRONT edge down, guide side "
+               f"facing in, OUTSIDE the flaps. Start at point 1 with the start of {first.id}. On a straight edge, "
+               "glue the flap to the inside of the wall (the strip has no tab there); on a curve, fold the V tabs "
+               "in onto the face one by one. Match each number on the strip with the same number on the face and "
+               "work a few inches at a time. Close the last joint at the end.",
+               diagram=_fit(tv, STEP_W, 400), diagram_w=None)
+    else:
+        S.step(f"**Wall onto the front face.** Front face pattern side DOWN. Stand the band on it, its FRONT edge "
+               f"down, guide side facing in. Start at point 1 with the start of {first.id}; tabs go INSIDE the "
+               "outline onto the face. Match each number on the strip with the same number on the face and work a "
+               "few inches at a time around the letter. Close the last joint at the end.",
+               diagram=_fit(tv, STEP_W, 400), diagram_w=None)
     pages.append(S.done())
     S = Page(f"{letter_title}: build it, step by step (2)", None, footer)
     S.n = 3
     vex, cave = corner_spots(letter)
     shots = []
+    if v_tabs:
+        from . import tabviews
+        cvex, ccave = tabviews.curve_spots(letter)
+        pics = [tabviews.closeup_pair(letter, sp, ppi=70, title=t, width=225, height=300)
+                for sp, t in ((cvex, "outside curve"), (ccave, "inside curve")) if sp]
+        if pics:
+            row = Image.new("RGB", (STEP_W, max(p.height for p in pics)), "white")
+            for i, pc in enumerate(pics):
+                row.paste(pc, (i * 240, 0))
+            S.step("**Bending the V tabs.** Each picture: the strip flat (top), then seen from above with the tabs "
+                   "folded onto the face. Outside curve: fold the tabs in one at a time; their V cuts close up to "
+                   "about 1 mm and the tabs must not overlap (if two touch, trim a sliver). Inside curve: the tabs "
+                   "fan open; press each flat, the gaps between them are meant to be there. Let the strip follow the "
+                   "printed outline exactly: crease it only on its printed fold lines. Where a curve is too tight "
+                   "for a tab the strip has a fold line: fold there and run a bead of glue along the join.",
+                   diagram=row, diagram_w=STEP_W)
+            vex = cave = None
     if vex:
         shots.append(_closeup(letter, vex[1], title="sharp corner", ribs=False, out_px=225))
     if cave:
@@ -821,9 +944,17 @@ def steps_pages(letter, footer, letter_title, pattern=None, origin=(0.0, 0.0)):
                ". Glue the end tabs to the wall in those boxes and the lower long tabs to the front face; the upper "
                "ones take glue when the back goes on. Tabs point the way the map's small arrows show.",
                diagram=_fit(tray_view(letter, 50, ribs=True, show_numbers=False), STEP_W, 330), diagram_w=None)
-    S.step("**Back face last.** Hold it pattern side UP: from above it has the same outline as the open box. Its "
-           "underside numbers sit over the same numbers on the front face. Glue the top tabs of the wall and the ribs, lay the back on, press "
-           "round the edge, then flat under books for an hour.",
+    back_text = ("**Back face last.** Hold it pattern side UP: from above it has the same outline as the open box. Its "
+                 "underside numbers sit over the same numbers on the front face. Glue the top tabs of the wall and the "
+                 "ribs, lay the back on, press round the edge, then flat under books for an hour.")
+    if flaps:
+        back_text = ("**Back face last.** Fold its flaps DOWN (toward the guide side) and hold it pattern side UP: "
+                     "from above it has the same outline as the open box, and the flaps slide INSIDE the wall like a "
+                     "lid, which lines it up. Its underside numbers sit over the same numbers on the front face. Glue "
+                     "the outside of the flaps, the top V tabs of the wall and the ribs' tabs, lower the back in, "
+                     "press each flap against the wall from outside and the tabs from above, then flat under books "
+                     "for an hour.")
+    S.step(back_text,
            diagram=_fit(tray_view(letter, 50, ribs=True, back="lifted", lift=1.6, show_numbers=False), STEP_W, 320),
            diagram_w=None)
     if S.y > ins.H - ins.M - 280:

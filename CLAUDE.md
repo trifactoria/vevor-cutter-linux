@@ -139,6 +139,16 @@ optical eye, no contour-cut support) from Linux.
   3/4 view, tricky spots from the checks), steps with pictures (tray views). `letters --instructions-only FOLDER`
   rewrites only the PDFs after checking every cut.svg is byte-identical. Rib backs say "tabs toward the top/bottom".
   `docs/paper-letters.md`, tests `tests/test_crafts_assembly.py`, pictures `scripts/letters-assembly-pictures.py`.
+- Glue layout of the letters: `letters --tabs v` (default; job.json `"tabs"`, a job without it is classic, also
+  for `--instructions-only`) puts flaps on both faces along straight runs (>= 0.8 in, `letterparts.straight_runs`,
+  `plan_flaps`; face cut with flaps = `face_with_flaps`, flaps in `Piece.tabs`, folds mountain) and V-cut teeth on
+  the wall strip along curves (`v_tab_spans`: width from the local radius, chord sag <= 0.5 mm; V cut 2T tan(phi/2)
+  + 1 mm on convex curves, 1.5 mm on concave; shortened teeth >= 4 mm). Spans are `(b0, b1, f0, f1, h, kind)`;
+  `Letter.v_plan` ([TabPlan]), `Letter.strip_lengths()` (strip fold = outline per segment, checked in `verify`
+  for both layouts), `coverage` (glued once), `bent_overlaps` / `bent_gaps` (teeth folded as rigid paper on their
+  chords). `--tabs classic` is byte-identical to before (`Letter` defaults to classic; `Word`/`build_project`
+  default to v; a face too big with flaps falls back to `flaps=False`). Pictures `crafts/tabviews.py`,
+  `scripts/letters-tabs-pictures.py`; tests `tests/test_crafts_vtabs.py`; `docs/paper-letters.md`.
 - pnc printing by part and state: `library.print_plan(folder, scope=page|group|unprinted|all, page)`
   (batches by paper in first-appearance order), `print_runs` (duplex files with `sides=two-sided-*-edge`,
   several files in one lp job, shared-PDF pages as a page list), `/api/print-plan`, `/api/print` with

@@ -52,6 +52,29 @@ TIGHT_CONCAVE_IN = 0.2        # an inside curve tighter than this radius: no tab
 TIGHT_MERGE_IN = 0.25        # tight stretches closer than this are one bend
 TIGHT_PROBE_IN = 0.06         # radius estimate from points this far along the contour on either side
 
+# tabs="v" (letters --tabs v): flaps on the faces along the straight runs, V-cut teeth on the wall strip
+# along the curves (see plan_v and docs/paper-letters.md).  tabs="classic" is the layout above, unchanged.
+TAB_MODES = ("v", "classic")
+STRAIGHT_DEG = 3.0            # a vertex turning less than this can be inside a straight run ...
+STRAIGHT_SAG_IN = 0.3 * MM    # ... and no vertex of the run lies further than this from its chord
+STRAIGHT_MIN_IN = 0.5         # a shorter straight run counts as part of the curve (teeth)
+FLAP_MIN_IN = 0.8             # straight runs at least this long get flaps on the faces (20 mm)
+FLAP_IN = TAB_IN              # flap depth: it folds up and glues to the inside of the wall
+FLAP_END_GAP_IN = 1.0 * MM    # a flap ends this far before the end of its run
+FLAP_TAPER_DEG = 30.0         # flap ends slant in (more where a concave corner needs it)
+FLAP_CLEAR_IN = 1.5 * MM      # in the flat a flap keeps this far from the letter and from other flaps
+FLAP_MIN_FREE_IN = 8 * MM     # a flap's free edge is at least this long
+TOOTH_SAG_IN = 0.5 * MM       # a tooth's straight base strays at most this far from the curve
+TOOTH_MIN_IN = 4 * MM         # narrowest tooth aimed for on a tight curve ...
+TOOTH_MIN_BASE_IN = 3 * MM    # ... and never narrower than this at the base
+TOOTH_MAX_IN = 1.0            # widest tooth, on a gentle curve
+TOOTH_MAX_TURN_DEG = (40.0, 25.0)   # the curve turns at most this much under one tooth (convex, concave)
+TOOTH_CLOSE_IN = 1.0 * MM     # on an outside curve the V cuts close up to this gap when bent
+TOOTH_SLIT_IN = 1.5 * MM      # V cut opening at the free edge where the teeth fan apart (inside curves)
+TOOTH_TIP_IN = 2.0 * MM       # narrowest free edge; a tooth that would be narrower is made shorter
+TOOTH_MIN_H_IN = 4.0 * MM     # shortest tooth
+JOINT_CREASE_IN = 0.45        # tabs="v": a segment joint keeps this far after a crease (the end is not a stub)
+
 GLYPHS_FILE = Path(__file__).with_name("letter_glyphs.json")
 CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 
@@ -509,9 +532,9 @@ def _raw_tab_spans(ring, breaks, tab=TAB_IN):
     return spans
 
 
-def choose_splits(ring, breaks, max_body=MAX_BODY_IN, overlap=OVERLAP_IN):
+def choose_splits(ring, breaks, max_body=MAX_BODY_IN, overlap=OVERLAP_IN, before=0.15):
     """Arc lengths where the ring is cut into segments: each at most max_body long, with no
-    crease within 0.15 in of a joint or under its overlap tab."""
+    crease within `before` (0.15 in) before a joint, within 0.15 in after it, or under its overlap tab."""
     creases = [b.s for b in breaks if b.kind == "crease"]
     P = ring.perimeter
 
@@ -519,7 +542,7 @@ def choose_splits(ring, breaks, max_body=MAX_BODY_IN, overlap=OVERLAP_IN):
         for c in creases:
             # joint at s, the overlap tab covers s .. s + overlap (mod P)
             d = (c - s) % P
-            if d <= overlap + 0.15 or d >= P - 0.15:
+            if d <= overlap + 0.15 or d >= P - before:
                 return False
         return True
 
@@ -554,22 +577,484 @@ def choose_splits(ring, breaks, max_body=MAX_BODY_IN, overlap=OVERLAP_IN):
             raise GeometryError(f"{ring.name}: cannot split the wall")
 
 
-def build_wall(ch, outline, depth, tab=TAB_IN, anchor_of=None, ribs=(), reach_check=True):
+# ------------------------------------------------------------------ V tabs and face flaps (tabs="v")
+#
+# Straight runs of a contour at least FLAP_MIN_IN long get a flap on each face: it folds up along the
+# straight edge and glues to the inside of the wall, so the wall strip has no tab there.  Everywhere
+# else the strip has glue tabs: one long tab on a shorter straight run, and on a curve a row of teeth
+# with V cuts between them.  A tooth is rigid paper: its base is a chord of the curve, so it is kept
+# short enough that the chord strays at most TOOTH_SAG_IN from the curve (the width follows the local
+# radius).  Where the teeth fold toward the centre of the curve (an outside, convex curve) each V cut
+# is opened by 2 T tan(phi / 2) (phi: the turn between the two chords) plus TOOTH_CLOSE_IN, so the
+# teeth do not overlap and the cuts close to about 1 mm when bent; where they fan apart (an inside,
+# concave curve) a narrow V (TOOTH_SLIT_IN) is enough and the turn under one tooth is kept small so the
+# gaps stay a few mm.  Spans are (b0, b1, f0, f1, h): base b0..b1 on the fold, free edge f0..f1 at
+# depth h (arc lengths along the ring; classic spans are the same with h = T).
+
+
+def _wrap_turn(ring, s0, s1):
+    """Turning of the ring (rad, + left) at the vertices in (s0, s1], s0 <= s1, across the start too."""
+    P = ring.perimeter
+    tot = 0.0
+    for i in range(ring.n):
+        s = ring.s[i]
+        for off in (-P, 0.0, P):
+            if s0 < s + off <= s1:
+                tot += ring.turn[i]
+    return tot
+
+
+def straight_runs(ring, min_len=STRAIGHT_MIN_IN):
+    """Maximal straight runs of the ring: [(s0, s1)] with s0 in [0, P) and s1 = s0 + length (may pass
+    P).  Inside a run every vertex turns less than STRAIGHT_DEG and lies within STRAIGHT_SAG_IN of the
+    run's chord."""
+    n, P = ring.n, ring.perimeter
+    lim = math.radians(STRAIGHT_DEG)
+    k0 = max(range(n), key=lambda i: abs(ring.turn[i]))          # a vertex that ends runs
+    if abs(ring.turn[k0]) < lim:
+        k0 = 0
+    S = [0.0]                                                    # arc length from vertex k0, unwrapped
+    for j in range(n):
+        S.append(S[-1] + ring.edge[(k0 + j) % n])
+    pts = [ring.pts[(k0 + j) % n] for j in range(n + 1)]
+    runs = []
+    a = 0
+    while a < n:
+        b = a + 1
+        while b < n and abs(ring.turn[(k0 + b) % n]) < lim:
+            pa, pc = pts[a], pts[b + 1]
+            ln = math.dist(pa, pc) or 1e-12
+            ok = all(abs((pc[0] - pa[0]) * (pts[m][1] - pa[1]) - (pc[1] - pa[1]) * (pts[m][0] - pa[0])) / ln
+                     <= STRAIGHT_SAG_IN for m in range(a + 1, b + 1))
+            if not ok:
+                break
+            b += 1
+        if S[b] - S[a] >= min_len:
+            s0 = (ring.s[k0] + S[a]) % P
+            runs.append((s0, s0 + S[b] - S[a]))
+        a = b
+    return sorted(runs)
+
+
+def _in_any(s, spans, P):
+    return any(a - 1e-9 <= s <= b + 1e-9 or a - 1e-9 <= s + P <= b + 1e-9 for a, b in spans)
+
+
+def plan_flaps(outline, rings_runs):
+    """Face flaps: {ring index: [flap]} with flap = dict(s0, s1, poly) in letter space (y up): the base
+    s0..s1 on a straight run (chord), the free edge FLAP_IN outward, ends slanted.  A flap that would
+    touch the letter or another flap in the flat is shortened to its clear part or dropped."""
+    out = {}
+    accepted = []                                     # flap polygons (letter space), for the clash test
+    for ri, ring in enumerate(outline.rings):
+        flaps = []
+        for r0, r1 in rings_runs[ri]:
+            if r1 - r0 < FLAP_MIN_IN:
+                continue
+            ends = []
+            for s in (r0, r1):                        # the turn at each end of the run
+                i = min(range(ring.n), key=lambda k: min(abs(ring.s[k] - s % ring.perimeter),
+                                                         ring.perimeter - abs(ring.s[k] - s % ring.perimeter)))
+                ends.append(ring.turn[i])
+            cand = _flap_for(ring, outline, r0 + FLAP_END_GAP_IN, r1 - FLAP_END_GAP_IN, ends, accepted)
+            for f in cand:
+                flaps.append(f)
+                accepted.append(f["poly"])
+        out[ri] = flaps
+    return out
+
+
+def _flap_inset(turn):
+    """How far a flap's free edge is drawn in at an end where the contour turns by `turn`."""
+    base = FLAP_IN * math.tan(math.radians(FLAP_TAPER_DEG))
+    if turn < 0:                                     # concave: the neighbour's flap comes this way
+        base = max(base, FLAP_IN * math.tan(min(-turn, math.radians(150)) / 2) + FLAP_CLEAR_IN)
+    return base
+
+
+def _flap_poly(ring, sa, sb, ia, ib):
+    (pa, _), (pb, _) = ring.at(sa), ring.at(sb)
+    ln = math.dist(pa, pb) or 1e-12
+    u = ((pb[0] - pa[0]) / ln, (pb[1] - pa[1]) / ln)
+    nrm = (u[1], -u[0])                              # outward: right of the direction of travel
+    T = FLAP_IN
+    fa = (pa[0] + nrm[0] * T + u[0] * ia, pa[1] + nrm[1] * T + u[1] * ia)
+    fb = (pb[0] + nrm[0] * T - u[0] * ib, pb[1] + nrm[1] * T - u[1] * ib)
+    return [pa, fa, fb, pb], u, nrm, ln
+
+
+def _flap_for(ring, outline, sa, sb, ends, accepted, step=0.04):
+    ia, ib = _flap_inset(ends[0]), _flap_inset(ends[1])
+    poly, u, nrm, ln = _flap_poly(ring, sa, sb, ia, ib)
+    if ln - ia - ib < FLAP_MIN_FREE_IN:
+        return []
+    pa = poly[0]
+    m = max(2, int(ln / step) + 1)
+    ok = []
+    for k in range(m):
+        t = ln * k / (m - 1)
+        good = True
+        for frac in (0.3, 0.65, 1.0):
+            v = FLAP_IN * frac
+            lo, hi = ia * frac, ln - ib * frac           # the slanted ends
+            if not (lo - 1e-9 <= t <= hi + 1e-9):
+                continue
+            q = (pa[0] + u[0] * t + nrm[0] * v, pa[1] + nrm[1] * v + u[1] * t)
+            if outline.inside(q) or outline.clearance(q) < v - STRAIGHT_SAG_IN - 1e-4:
+                good = False
+                break
+            if frac == 1.0:
+                q2 = (q[0] + nrm[0] * FLAP_CLEAR_IN, q[1] + nrm[1] * FLAP_CLEAR_IN)
+                if outline.inside(q2) or outline.clearance(q2) < v + FLAP_CLEAR_IN - STRAIGHT_SAG_IN - 1e-4:
+                    good = False
+                    break
+            if any(point_in_poly(q, A) or _poly_dist(q, A) < FLAP_CLEAR_IN for A in accepted):
+                good = False
+                break
+        ok.append(good)
+    if all(ok):
+        return [{"s0": sa, "s1": sb, "poly": poly}]
+    best, k = None, 0                                 # the longest clear stretch, square ends where cut
+    while k < m:
+        if not ok[k]:
+            k += 1
+            continue
+        j = k
+        while j + 1 < m and ok[j + 1]:
+            j += 1
+        if best is None or j - k > best[1] - best[0]:
+            best = (k, j)
+        k = j + 1
+    if best is None:
+        return []
+    k, j = best
+    ta = 0.0 if k == 0 else ln * k / (m - 1) + step
+    tb = ln if j == m - 1 else ln * j / (m - 1) - step
+    na = ia if k == 0 else FLAP_IN * math.tan(math.radians(FLAP_TAPER_DEG))
+    nb = ib if j == m - 1 else FLAP_IN * math.tan(math.radians(FLAP_TAPER_DEG))
+    if tb - ta - na - nb < FLAP_MIN_FREE_IN or tb - ta < FLAP_MIN_IN * 0.75:
+        return []
+    s_a, s_b = sa + ta * (sb - sa) / ln, sa + tb * (sb - sa) / ln
+    return _flap_for(ring, outline, s_a, s_b, [ends[0] if k == 0 else 1.0, ends[1] if j == m - 1 else 1.0],
+                     accepted, step) if (k, j) != (0, m - 1) else []
+
+
+def _poly_dist(p, poly):
+    return min(seg_dist(p, poly[i], poly[(i + 1) % len(poly)])[0] for i in range(len(poly)))
+
+
+def local_radius(ring, s, w=0.12):
+    """Signed radius (+ convex) of the ring around arc length s from the turning within +-w; inf if straight."""
+    t = _wrap_turn(ring, s - w, s + w)
+    return math.inf if abs(t) < 1e-9 else 2 * w / t
+
+
+def tooth_pitch(R):
+    """Tooth width (base) on a curve of signed radius R: the chord strays at most TOOTH_SAG_IN, the curve
+    turns at most TOOTH_MAX_TURN_DEG under it, between TOOTH_MIN_IN and TOOTH_MAX_IN."""
+    if math.isinf(R):
+        return TOOTH_MAX_IN
+    r = abs(R)
+    cap = math.radians(TOOTH_MAX_TURN_DEG[0 if R > 0 else 1]) * r
+    return max(TOOTH_MIN_IN, min(TOOTH_MAX_IN, math.sqrt(8 * r * TOOTH_SAG_IN), cap))
+
+
+def _chord_angle(ring, a, b):
+    (pa, _), (pb, _) = ring.at(a), ring.at(b)
+    return math.atan2(pb[1] - pa[1], pb[0] - pa[0])
+
+
+def _v_inset(phi, T):
+    """How far a tooth side is drawn in at the free edge (depth T) next to a V cut where the chords turn
+    by phi: half the cut's opening."""
+    if phi > 0:
+        return max(TOOTH_SLIT_IN / 2, T * math.tan(min(phi, math.radians(150)) / 2) + TOOTH_CLOSE_IN / 2)
+    return TOOTH_SLIT_IN / 2
+
+
+def v_tab_spans(ring, outline, covered=(), tab=TAB_IN):
+    """The wall strip's glue tabs for tabs="v": [(b0, b1, f0, f1, h, kind)] (kind "tooth" | "long"),
+    on the parts of the ring not `covered` (face flaps), never across the ring start (a joint), none
+    over a tight inside curve.  With the outline, a tab that would reach across the stroke is made
+    shorter or dropped."""
+    P = ring.perimeter
+    corner = math.radians(CORNER_DEG)
+    blocked = [(a, b) for a, b in covered] + [(z0, z1) for z0, z1, *_ in tight_zones(ring)]
+    # free intervals of [0, P] (blocked spans may pass P: fold them back)
+    cuts = []
+    for a, b in blocked:
+        if b > P:
+            cuts += [(a, P), (0.0, b - P)]
+        else:
+            cuts.append((a, b))
+    cuts.sort()
+    free, cur = [], 0.0
+    for a, b in cuts:
+        if a > cur:
+            free.append((cur, a))
+        cur = max(cur, b)
+    if cur < P:
+        free.append((cur, P))
+    runs = straight_runs(ring)
+    creases = [ring.s[i] for i in range(ring.n) if abs(ring.turn[i]) > corner]
+    out = []
+    for u0, u1 in free:
+        if u1 - u0 < TOOTH_MIN_BASE_IN:
+            continue
+        hard = {u0, u1}
+        hard |= {c for c in creases if u0 < c < u1}
+        straight = []
+        for r0, r1 in runs:
+            for off in (0.0, -P, P):
+                a, b = max(u0, r0 + off), min(u1, r1 + off)
+                if b - a >= STRAIGHT_MIN_IN:
+                    straight.append((a, b))
+                    hard |= {a, b}
+        hard = sorted(hard)
+        merged = [hard[0]]
+        for h in hard[1:]:                            # points closer than a tooth are one point
+            if h - merged[-1] < TOOTH_MIN_BASE_IN:
+                if h == u1:
+                    merged[-1] = h
+                continue
+            merged.append(h)
+        if merged[-1] != u1:
+            merged[-1] = u1
+        bounds = []
+        for a, b in zip(merged, merged[1:]):
+            mid = (a + b) / 2
+            if any(x - 1e-9 <= mid <= y + 1e-9 for x, y in straight):
+                bounds.append((a, b, "long"))
+                continue
+            # a curve: teeth spread by the local radius (density 1 / pitch)
+            ss = [a + (b - a) * k / 40 for k in range(41)]
+            dens = [1.0 / tooth_pitch(local_radius(ring, s)) for s in ss]
+            cum = [0.0]
+            for k in range(40):
+                cum.append(cum[-1] + 0.5 * (dens[k] + dens[k + 1]) * (b - a) / 40)
+            nt = max(1, round(cum[-1]))
+            while nt > 1 and (b - a) / nt < TOOTH_MIN_IN:
+                nt -= 1
+            pts = [a]
+            for k in range(1, nt):
+                target = cum[-1] * k / nt
+                j = next(j for j in range(1, 41) if cum[j] >= target)
+                f = (target - cum[j - 1]) / ((cum[j] - cum[j - 1]) or 1)
+                pts.append(ss[j - 1] + f * (ss[j] - ss[j - 1]))
+            pts.append(b)
+            bounds += [(x, y, "tooth") for x, y in zip(pts, pts[1:])]
+        # V cut at every inner bound, from the turn between the neighbouring chords
+        insets = [[0.0, 0.0] for _ in bounds]
+        for k in range(len(bounds) - 1):
+            a0, b0_, _ = bounds[k]
+            a1, b1_, _ = bounds[k + 1]
+            phi = (_chord_angle(ring, a1, b1_) - _chord_angle(ring, a0, b0_) + math.pi) % (2 * math.pi) - math.pi
+            iv = _v_inset(phi, tab)
+            insets[k][1] = iv
+            insets[k + 1][0] = iv
+        teeth = [_tooth(a, b, i0, i1, tab, kind) for (a, b, kind), (i0, i1) in zip(bounds, insets)]
+        for _ in range(6):            # next to a shortened tooth the V must still open TOOTH_SLIT_IN at its tip
+            changed = False
+            for k in range(len(bounds) - 1):
+                A, B = teeth[k], teeth[k + 1]
+                if A is None or B is None or min(A[4], B[4]) >= tab - 1e-9:
+                    continue
+                need = TOOTH_SLIT_IN / 2 * tab / min(A[4], B[4])
+                if insets[k][1] < need - 1e-12:
+                    insets[k][1] = insets[k + 1][0] = need
+                    changed = True
+            if not changed:
+                break
+            teeth = [_tooth(a, b, i0, i1, tab, kind) for (a, b, kind), (i0, i1) in zip(bounds, insets)]
+        found = []
+        for span in teeth:
+            if span is not None:
+                found += _reach_v(span, ring, outline, tab)
+        out += _drop_narrow_slots(found)
+    return out
+
+
+def _slot(A, B):
+    """Opening of the V cut between neighbouring tabs A and B at the shorter one's free edge (inf if
+    they do not share a base point)."""
+    if abs(A[1] - B[0]) > 1e-9:
+        return math.inf
+    hm = min(A[4], B[4])
+    return (A[1] - A[3]) * hm / A[4] + (B[2] - B[0]) * hm / B[4]
+
+
+def _drop_narrow_slots(spans):
+    """Leave out the shorter of two neighbouring tabs whose V cut would be narrower than TOOTH_SLIT_IN at
+    the shorter one's tip (an air slot the blade cannot cut cleanly)."""
+    spans = sorted(spans)
+    changed = True
+    while changed:
+        changed = False
+        for k in range(len(spans) - 1):
+            A, B = spans[k], spans[k + 1]
+            if _slot(A, B) < TOOTH_SLIT_IN - 1e-9 and abs(A[4] - B[4]) > 1e-9:
+                spans.pop(k if A[4] < B[4] else k + 1)
+                changed = True
+                break
+    return spans
+
+
+def _tooth(a, b, i0, i1, T, kind):
+    """(b0, b1, f0, f1, h, kind) or None: the free edge at depth T, or lower where the sides would meet."""
+    if b - a < TOOTH_MIN_BASE_IN - 1e-9:
+        return None
+    h = T
+    if b - a - i0 - i1 < TOOTH_TIP_IN:
+        if i0 + i1 <= 0:
+            return None
+        h = T * (b - a - TOOTH_TIP_IN) / (i0 + i1)
+        if h < TOOTH_MIN_H_IN:
+            return None
+    return (a, b, a + i0 * h / T, b - i1 * h / T, h, kind)
+
+
+def tab_polygon(ring, span):
+    """A tab of the wall folded onto the face, in letter space: rigid paper, its base on the chord."""
+    b0, b1, f0, f1, h = span[:5]
+    (pa, _), (pb, _) = ring.at(b0), ring.at(b1)
+    ln = math.dist(pa, pb) or 1e-12
+    u = ((pb[0] - pa[0]) / ln, (pb[1] - pa[1]) / ln)
+    nl = (-u[1], u[0])                                # into the material
+
+    def at(s, d):
+        t = (s - b0) / ((b1 - b0) or 1e-12) * ln
+        return (pa[0] + u[0] * t + nl[0] * d, pa[1] + u[1] * t + nl[1] * d)
+    return [at(b0, 0.0), at(f0, h), at(f1, h), at(b1, 0.0)]
+
+
+def _reach_v(span, ring, outline, T, step=0.05):
+    """The tab if its free edge stays in the material (WALL_T_IN clear of every contour); a long tab is
+    cut to its good parts (as classic), a tooth is made shorter (0.6 T) or dropped."""
+    if outline is None:
+        return [span]
+
+    def good(sp):
+        poly = tab_polygon(ring, sp)
+        n = max(2, int(math.dist(poly[1], poly[2]) / step) + 1)
+        for k in range(n):
+            q = (poly[1][0] + (poly[2][0] - poly[1][0]) * k / (n - 1), poly[1][1] + (poly[2][1] - poly[1][1]) * k / (n - 1))
+            m = ((poly[0][0] + poly[3][0]) / 2 * 0.5 + q[0] * 0.5, (poly[0][1] + poly[3][1]) / 2 * 0.5 + q[1] * 0.5)
+            if not outline.inside(q, margin=WALL_T_IN) or not outline.inside(m):
+                return False
+        return True
+    if good(span):
+        return [span]
+    b0, b1, f0, f1, h, kind = span
+    if kind == "long" and b1 - b0 > 0.6:
+        out = []
+        for c0, c1, g0, g1 in _reach_ok((b0, b1, f0, f1), ring, h, outline, step):
+            if c1 - c0 >= MIN_TAB_IN:
+                out.append((c0, c1, g0, g1, h, kind))
+        return out
+    h2 = 0.6 * h
+    if h2 >= TOOTH_MIN_H_IN:
+        sp = (b0, b1, b0 + (f0 - b0) * 0.6, b1 - (b1 - f1) * 0.6, h2, kind)
+        if good(sp):
+            return [sp]
+    return []
+
+
+def overlap_area(p, q):
+    """Area of the intersection of two convex polygons (Sutherland-Hodgman)."""
+    def clip(subject, a, b):
+        out = []
+        for i, c in enumerate(subject):
+            d = subject[(i + 1) % len(subject)]
+            ci = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]) >= 0
+            di = (b[0] - a[0]) * (d[1] - a[1]) - (b[1] - a[1]) * (d[0] - a[0]) >= 0
+            if ci:
+                out.append(c)
+            if ci != di:
+                ex, ey = d[0] - c[0], d[1] - c[1]
+                fx, fy = b[0] - a[0], b[1] - a[1]
+                den = ex * fy - ey * fx
+                if abs(den) > 1e-15:
+                    t = ((a[0] - c[0]) * fy - (a[1] - c[1]) * fx) / den
+                    out.append((c[0] + ex * t, c[1] + ey * t))
+        return out
+    if signed_area(q) < 0:
+        q = q[::-1]
+    res = list(p)
+    for i in range(len(q)):
+        if not res:
+            return 0.0
+        res = clip(res, q[i], q[(i + 1) % len(q)])
+    return abs(signed_area(res)) if len(res) >= 3 else 0.0
+
+
+@dataclass
+class TabPlan:
+    """How one ring is glued (tabs="v"): face flaps and the wall's tabs, all in arc length."""
+    flaps: list            # [dict(s0, s1, poly)]
+    spans: list            # [(b0, b1, f0, f1, h, kind)]
+
+    def covered(self):
+        return [(f["s0"], f["s1"]) for f in self.flaps]
+
+
+def plan_v(outline, flaps=True, reach_check=True):
+    """[TabPlan per ring]: flaps on the straight runs (when `flaps`), teeth and long tabs elsewhere."""
+    runs = {ri: straight_runs(r) for ri, r in enumerate(outline.rings)}
+    fl = plan_flaps(outline, runs) if flaps else {ri: [] for ri in runs}
+    out = []
+    for ri, ring in enumerate(outline.rings):
+        cov = [(f["s0"], f["s1"]) for f in fl[ri]]
+        spans = v_tab_spans(ring, outline if reach_check else None, cov)
+        out.append(TabPlan(fl[ri], spans))
+    return out
+
+
+def coverage(ring, plan):
+    """Check that every stretch of the ring is glued at most once (a flap or a wall tab, not both, and
+    no two tabs over the same stretch).  Returns (share glued, [problems])."""
+    P = ring.perimeter
+    iv = []
+    for f in plan.flaps:
+        a, b = f["s0"], f["s1"]
+        iv += [(a, P, "flap"), (0.0, b - P, "flap")] if b > P else [(a, b, "flap")]
+    iv += [(sp[0], sp[1], sp[5]) for sp in plan.spans]
+    iv.sort()
+    problems = []
+    for (a0, b0, k0), (a1, b1, k1) in zip(iv, iv[1:]):
+        if a1 < b0 - 1e-6:
+            problems.append(f"{ring.name}: {k0} and {k1} both glue {a1:.2f}-{min(b0, b1):.2f} in")
+    share = sum(b - a for a, b, _ in iv) / P
+    return share, problems
+
+
+def build_wall(ch, outline, depth, tab=TAB_IN, anchor_of=None, ribs=(), reach_check=True, tabs="classic",
+               v_plan=None):
     """Wall segment pieces for every ring.  Returns (pieces, plan) where plan has the totals
-    the tests check."""
+    the tests check.  tabs="v": the glue tabs come from v_plan (plan_v), none where a face flap is."""
     T, D = tab, depth
+    mode = tabs
     pieces = []
     plan = []
     seg_no = 0
     joint_no = 0
     for ri, ring in enumerate(outline.rings):
         breaks = plan_breaks(ring)
-        spans = tab_spans(ring, breaks, tab, outline if reach_check else None)
-        splits = choose_splits(ring, breaks)
+        if mode == "v":
+            spans = [sp[:5] for sp in v_plan[ri].spans]
+            try:
+                splits = choose_splits(ring, breaks, before=JOINT_CREASE_IN)
+            except GeometryError:
+                splits = choose_splits(ring, breaks)
+        else:
+            spans = [sp + (T,) for sp in tab_spans(ring, breaks, tab, outline if reach_check else None)]
+            splits = choose_splits(ring, breaks)
         nseg = len(splits) - 1
         joints0 = joint_no
+        glued = sum(sp[1] - sp[0] for sp in spans)
+        if mode == "v":
+            glued += sum(f["s1"] - f["s0"] for f in v_plan[ri].flaps)
         ring_info = {"ring": ri, "name": ring.name, "perimeter": ring.perimeter, "segments": [],
-                     "tab_length": sum(b1 - b0 for b0, b1, _, _ in spans)}
+                     "tab_length": glued}
         for k in range(nseg):
             sa, sb = splits[k], splits[k + 1]
             L = sb - sa
@@ -579,16 +1064,20 @@ def build_wall(ch, outline, depth, tab=TAB_IN, anchor_of=None, ribs=(), reach_ch
             jp = joints0 + (k if k > 0 else nseg)   # joint at the start (the previous segment's end)
             # outline: top chain (front tab), overlap tab, bottom chain (back tab), left end
             top, bottom, tabs = [(0.0, T)], [], []
-            for b0, b1, f0, f1 in spans:
-                quad = [(b0 - sa, T), (f0 - sa, 0.0), (f1 - sa, 0.0), (b1 - sa, T)]
+            ok = _tab_ok if mode != "v" else _tooth_ok
+            for b0, b1, f0, f1, h in spans:
+                if b1 <= sa + 1e-9 or b0 >= sb - 1e-9:
+                    continue
+                quad = [(b0 - sa, T), (f0 - sa, T - h), (f1 - sa, T - h), (b1 - sa, T)]
                 q = clip_x(quad, 0.0, L)
-                if len(q) >= 3 and _tab_ok(q, 0.0):
+                if len(q) >= 3 and ok(q, T - h):
                     q = _order_tab(q)
                     top += q
                     tabs.append(q)
-                qb = [(b0 - sa, T + D), (f0 - sa, 2 * T + D), (f1 - sa, 2 * T + D), (b1 - sa, T + D)]
+                yb = 2 * T + D if h == T else T + D + h
+                qb = [(b0 - sa, T + D), (f0 - sa, yb), (f1 - sa, yb), (b1 - sa, T + D)]
                 q = clip_x(qb, 0.0, L)
-                if len(q) >= 3 and _tab_ok(q, 2 * T + D):
+                if len(q) >= 3 and ok(q, yb):
                     q = _order_tab(q, back=True)
                     bottom += q
                     tabs.append(q)
@@ -615,10 +1104,17 @@ def build_wall(ch, outline, depth, tab=TAB_IN, anchor_of=None, ribs=(), reach_ch
                         labels.append((s - sa + 0.04, T + 0.17, str(num), 0.17, 0, (60, 60, 60)))
             labels.append((L + ov / 2 - 0.02, T + D / 2, f"J{jn}", 0.17, -90, (40, 40, 40)))
             labels.append((0.12, T + 0.3, f"J{jp}", 0.15, -90, (40, 40, 40)))
-            pieces.append(Piece(pid, "wall", [poly], folds, tabs, labels,
-                                {"ring": ri, "s0": sa, "s1": sb, "body": L, "joint_end": jn, "joint_start": jp,
-                                 "width": 2 * T + D, "title": (f"{pid}", f"{ring.name}, from {sa:.1f} in"),
-                                 "marks": []}))
+            meta = {"ring": ri, "s0": sa, "s1": sb, "body": L, "joint_end": jn, "joint_start": jp,
+                    "width": 2 * T + D, "title": (f"{pid}", f"{ring.name}, from {sa:.1f} in"), "marks": []}
+            if mode == "v":
+                mine = [sp for sp in v_plan[ri].spans if sp[0] < sb - 1e-9 and sp[1] > sa + 1e-9]
+                flap_len = 0.0
+                for f in v_plan[ri].flaps:
+                    for off in (0.0, -ring.perimeter):
+                        flap_len += max(0.0, min(sb, f["s1"] + off) - max(sa, f["s0"] + off))
+                meta["glue"] = {"teeth": sum(1 for sp in mine if sp[5] == "tooth"),
+                                "long": sum(1 for sp in mine if sp[5] == "long"), "flap_in": flap_len}
+            pieces.append(Piece(pid, "wall", [poly], folds, tabs, labels, meta))
             ring_info["segments"].append({"id": pid, "body": L, "total": L + ov})
         joint_no += nseg
         plan.append(ring_info)
@@ -633,6 +1129,16 @@ def _tab_ok(q, y_free):
     """A clipped tab is kept only if its free edge (on the line y_free) is at least 8 mm long."""
     xs = [p[0] for p in q if abs(p[1] - y_free) < 1e-9]
     return bool(xs) and max(xs) - min(xs) >= MIN_TAB_IN
+
+
+def _tooth_ok(q, y_free):
+    """tabs="v": a clipped tab is kept if its base is at least TOOTH_MIN_BASE_IN wide and it still
+    reaches its free edge."""
+    ys = [p[1] for p in q]
+    free = [p[0] for p in q if abs(p[1] - y_free) < 1e-9]
+    ybase = max(ys) if y_free < min(ys) + 1e-9 else min(ys)
+    base = [p[0] for p in q if abs(p[1] - ybase) < 1e-9]
+    return bool(free) and len(base) >= 2 and max(base) - min(base) >= TOOTH_MIN_BASE_IN - 1e-9
 
 
 def _order_tab(q, back=False):
@@ -797,6 +1303,56 @@ def face_polys(outline, mirror=False):
     return out
 
 
+def face_with_flaps(outline, flaps, mirror=False):
+    """(cuts, folds, tabs) of a face with its flaps (plan_flaps: {ring: [flap]}), page coordinates as
+    face_polys.  A flap replaces the stretch s0..s1 of the contour in the cut by its three outer sides;
+    the stretch itself becomes a fold (mountain: the flap folds away from the printed side)."""
+    H, W = outline.height, outline.width
+
+    def pg(p):
+        return ((W - p[0]) if mirror else p[0], H - p[1])
+    cuts, folds, tabs = [], [], []
+    for ri, ring in enumerate(outline.rings):
+        fl = sorted(flaps.get(ri, []), key=lambda f: f["s0"])
+        if not fl:
+            cuts.append([pg(p) for p in ring.pts])
+            continue
+        P = ring.perimeter
+        # start at a vertex outside every flap, walk once round
+        start = next((i for i in range(ring.n) if not any(f["s0"] < ring.s[i] + off < f["s1"]
+                                                          for f in fl for off in (0.0, P))), None)
+        if start is None:                     # (a ring that is all flap: cannot happen, runs end at corners)
+            cuts.append([pg(p) for p in ring.pts])
+            continue
+        s_start = ring.s[start]
+        events = []                           # (unwrapped s, flap) after the start
+        for f in fl:
+            s0 = f["s0"] if f["s0"] >= s_start else f["s0"] + P
+            if s0 < s_start:
+                s0 += P
+            events.append((s0, f))
+        events.sort(key=lambda e: e[0])
+        out = []
+        verts =[(ring.s[(start + j) % ring.n] + (P if (start + j) >= ring.n else 0.0), ring.pts[(start + j) % ring.n])
+                 for j in range(ring.n)]
+        j = 0
+        for s0, f in events:
+            while j < len(verts) and verts[j][0] < s0 - 1e-9:
+                out.append(verts[j][1])
+                j += 1
+            s1 = s0 + (f["s1"] - f["s0"])
+            poly = f["poly"]
+            out += [poly[0], poly[1], poly[2], poly[3]]
+            fold = [poly[0]] + [v for sv, v in verts if s0 + 1e-9 < sv < s1 - 1e-9] + [poly[3]]
+            folds.append(([pg(p) for p in fold], "mountain"))
+            tabs.append([pg(p) for p in poly])
+            while j < len(verts) and verts[j][0] <= s1 + 1e-9:
+                j += 1
+        out += [v for _, v in verts[j:]]
+        cuts.append([pg(p) for p in dedupe(out)])
+    return cuts, folds, tabs
+
+
 def pole(outline):
     """Point of the material farthest from every contour (for a label), and that distance."""
     best = (0.0, (outline.width / 2, outline.height / 2))
@@ -817,13 +1373,19 @@ def pole(outline):
 class Letter:
     """All pieces of one letter at one size."""
 
-    def __init__(self, ch, height=8.5, depth=1.5, ribs=3, scale=1.0, outline=None, tag=None):
+    def __init__(self, ch, height=8.5, depth=1.5, ribs=3, scale=1.0, outline=None, tag=None, tabs="classic",
+                 flaps=True):
         """The Poppins letter `ch` at `height`, or a ready `outline` (a font glyph part, see
-        letters.Word): then `ch` is the character as typed and `tag` the piece id prefix."""
+        letters.Word): then `ch` is the character as typed and `tag` the piece id prefix.
+        tabs: "classic" (glue tabs on the wall strip all round) or "v" (flaps on the faces along the
+        straight runs, V-cut teeth on the strip along the curves; flaps=False: teeth and long tabs only)."""
+        if tabs not in TAB_MODES:
+            raise ValueError(f"tabs must be one of {', '.join(TAB_MODES)}")
         if outline is None:
             ch = ch.upper()
         self.ch, self.depth, self.n_ribs, self.scale = ch, float(depth), ribs, scale
         self.tag = tag or ch
+        self.tabs = tabs
         self.requested_height = float(height)
         self.outline = outline if outline is not None else Outline(ch, height * scale)
         o = self.outline
@@ -832,7 +1394,9 @@ class Letter:
         by_ring = {}
         for num, ri, s in self.anchors:
             by_ring.setdefault(ri, []).append((num, s))
-        self.wall, self.wall_plan = build_wall(self.tag, o, self.depth, TAB_IN, lambda ri: by_ring.get(ri, []))
+        self.v_plan = plan_v(o, flaps=flaps) if tabs == "v" else None
+        self.wall, self.wall_plan = build_wall(self.tag, o, self.depth, TAB_IN, lambda ri: by_ring.get(ri, []),
+                                               tabs=tabs, v_plan=self.v_plan)
         self.rib_plan = plan_ribs(o, self.depth, ribs)
         self.rib_pieces = [build_rib(self.tag, k + 1, r, self.depth, o) for k, r in enumerate(self.rib_plan)]
         self._mark_rib_ends()
@@ -860,7 +1424,11 @@ class Letter:
     def _face(self, which):
         o = self.outline
         mirror = which == "back"
-        polys = face_polys(o, mirror)
+        folds, tabs = [], []
+        if self.v_plan is not None and any(p.flaps for p in self.v_plan):
+            polys, folds, tabs = face_with_flaps(o, {ri: p.flaps for ri, p in enumerate(self.v_plan)}, mirror)
+        else:
+            polys = face_polys(o, mirror)
         pid = f"{self.tag}-{'F' if which == 'front' else 'B'}"
         labels = []
         (px, py), clear = pole(o)
@@ -878,7 +1446,7 @@ class Letter:
             ix, iy = ring.inward(i) if abs(ring.s[i] - s) < 1e-6 else _left_normal(ring.at(s)[1])
             lx, ly = x + ix * 0.2, y + iy * 0.2
             labels.append(((o.width - lx) if mirror else lx, o.height - ly, str(num), 0.17, 0, (60, 60, 60)))
-        piece = Piece(pid, which, polys, [], [], labels, {"mirror": mirror})
+        piece = Piece(pid, which, polys, folds, tabs, labels, {"mirror": mirror})
         return piece
 
     def _mark_rib_ends(self):
@@ -935,6 +1503,20 @@ class Letter:
                                     f"{ring.perimeter:.1f} in of the contour")
         if TAB_IN < 8 * MM or RIB_TAB_IN < 8 * MM or RIB_END_IN < 8 * MM:
             raise GeometryError("tabs narrower than 8 mm")
+        # 1b. each strip, measured along its fold line, is as long as the stretch of outline it covers
+        for row in self.strip_lengths():
+            if row["strip_in"] < row["outline_in"] - 0.5 * MM:
+                raise GeometryError(f"{row['id']}: strip {row['strip_in'] / MM:.1f} mm, outline "
+                                    f"{row['outline_in'] / MM:.1f} mm")
+        # 1c. tabs="v": nothing glued twice, and the teeth do not overlap when folded onto the face
+        if self.v_plan is not None:
+            for ring, plan in zip(o.rings, self.v_plan):
+                _, problems = coverage(ring, plan)
+                if problems:
+                    raise GeometryError(problems[0])
+                bad = bent_overlaps(ring, plan.spans)
+                if bad:
+                    raise GeometryError(f"{ring.name}: teeth overlap when folded at {bad[0]:.2f} in")
         # 2. every rib chord lies inside the outline offset by the wall thickness, with its tabs
         for rp in self.rib_pieces:
             r = rp.meta["rib"]
@@ -944,7 +1526,7 @@ class Letter:
                 if not o.inside(p, margin=WALL_T_IN):
                     raise GeometryError(f"{rp.id}: chord leaves the letter (inset {WALL_T_IN / MM:.1f} mm) at {p}")
         # 3. the wall stands on simple contours that do not cross, and no glue tab reaches across a stroke
-        problems = wall_problems(o, self.depth)
+        problems = wall_problems(o, self.depth, v_plan=self.v_plan)
         if problems:
             raise GeometryError(problems[0])
         # 4. nothing finer than 1.5 mm in any cut
@@ -962,6 +1544,34 @@ class Letter:
             if share < LOW_TAB_COVER:
                 out.append(f"glue tabs cover {share:.0%} of the {ring.name} (narrow stroke or tight curves): "
                            f"run a bead of glue along the join there")
+        return out
+
+    def strip_lengths(self):
+        """[{id, ring, strip_in, outline_in}] per wall segment: the strip's fold line (the front fold, from
+        the piece) against the length of the contour polyline from the segment's start to its end."""
+        out = []
+        for p in self.wall:
+            ring = self.outline.rings[p.meta["ring"]]
+            sa, sb = p.meta["s0"], p.meta["s1"]
+            pts = [ring.at(sa)[0]] + [ring.pts[i] for i in range(ring.n) if sa + 1e-9 < ring.s[i] < sb - 1e-9]
+            pts.append(ring.at(sb)[0] if sb < ring.perimeter - 1e-9 else ring.pts[0])
+            fold = p.folds[0][0]
+            out.append({"id": p.id, "ring": p.meta["ring"],
+                        "strip_in": sum(math.dist(a, b) for a, b in zip(fold, fold[1:])),
+                        "outline_in": sum(math.dist(a, b) for a, b in zip(pts, pts[1:]))})
+        return out
+
+    def glue_summary(self):
+        """tabs="v": per ring {flap_in, flap_count, teeth, long, share}; None for classic."""
+        if self.v_plan is None:
+            return None
+        out = []
+        for ring, plan in zip(self.outline.rings, self.v_plan):
+            share, _ = coverage(ring, plan)
+            out.append({"ring": ring.name, "flaps": len(plan.flaps),
+                        "flap_in": sum(f["s1"] - f["s0"] for f in plan.flaps),
+                        "teeth": sum(1 for sp in plan.spans if sp[5] == "tooth"),
+                        "long": sum(1 for sp in plan.spans if sp[5] == "long"), "share": share})
         return out
 
     def tight_spots(self):
@@ -1008,16 +1618,52 @@ def contour_crossings(outline):
     return out
 
 
-def wall_problems(outline, depth, tab=TAB_IN):
+def bent_overlaps(ring, spans, tol=0.05 * MM * MM):
+    """Arc lengths where two neighbouring tabs overlap once folded flat onto the face (rigid teeth on
+    the chords, tab_polygon), with more than `tol` square inches in common."""
+    out = []
+    srt = sorted(spans)
+    for a, b in zip(srt, srt[1:]):
+        if b[0] - a[1] > 0.05:
+            continue
+        if overlap_area(tab_polygon(ring, a), tab_polygon(ring, b)) > tol:
+            out.append(a[1])
+    return out
+
+
+def bent_gaps(ring, spans):
+    """[(arc length, gap in, radius)] between the free corners of neighbouring tabs once folded."""
+    out = []
+    srt = sorted(spans)
+    for a, b in zip(srt, srt[1:]):
+        if b[0] - a[1] > 1e-6:
+            continue
+        pa, pb = tab_polygon(ring, a), tab_polygon(ring, b)
+        out.append((a[1], math.dist(pa[2], pb[1]), local_radius(ring, a[1])))
+    return out
+
+
+def wall_problems(outline, depth, tab=TAB_IN, v_plan=None):
     """Why a wall of this depth would not stand: contours that cross (the wall would run through
     itself), and glue tabs whose free edge leaves the material (they would poke through the wall on
     the other side of a stroke).  Depth itself never makes the wall intersect: it stands square on
-    the face; it is checked only to be positive."""
+    the face; it is checked only to be positive.  v_plan (tabs="v"): its teeth instead of the classic
+    tabs, placed as rigid paper on their chords."""
     out = []
     if depth <= 0:
         out.append("depth must be positive")
     for ra, i, rb, j in contour_crossings(outline)[:3]:
         out.append(f"contours cross: {outline.rings[ra].name} segment {i} and {outline.rings[rb].name} segment {j}")
+    if v_plan is not None:
+        for ring, plan in zip(outline.rings, v_plan):
+            for sp in plan.spans:
+                poly = tab_polygon(ring, sp)
+                for k in range(5):
+                    q = (poly[1][0] + (poly[2][0] - poly[1][0]) * k / 4, poly[1][1] + (poly[2][1] - poly[1][1]) * k / 4)
+                    if not outline.inside(q):
+                        out.append(f"{ring.name}: glue tab at {sp[0]:.2f} in reaches out of the letter")
+                        break
+        return out
     for ring in outline.rings:
         for b0, b1, f0, f1 in tab_spans(ring, plan_breaks(ring), tab, outline):
             for k in range(5):

@@ -84,10 +84,15 @@ class AssemblyFactsTests(unittest.TestCase):
         self.assertAlmostEqual(im.width, w * 20, delta=2)
         # the front face's back shows the letter mirrored: ink on the left/right swapped against the cut
         import numpy as np
+        from PIL import Image, ImageDraw
         a = np.asarray(im.convert("L")) > 250                                 # white = paper
-        xs = [p[0] for p in L.front.cuts[0]]
-        x0 = min(xs)
-        cut_mid = sum(xs) / len(xs) - x0
+        x0, y0, _, _ = L.front.bbox()
+        ref = Image.new("L", im.size, 0)                                      # the cut, not mirrored
+        rd = ImageDraw.Draw(ref)
+        rd.polygon([((x - x0) * 20, (y - y0) * 20) for x, y in L.front.cuts[0]], fill=255)
+        for c in L.front.cuts[1:]:
+            rd.polygon([((x - x0) * 20, (y - y0) * 20) for x, y in c], fill=0)
+        cut_mid = np.nonzero(np.asarray(ref) > 0)[1].mean() / 20
         img_mid = np.nonzero(a)[1].mean() / 20
         self.assertLess(abs((w - cut_mid) - img_mid), abs(cut_mid - img_mid) + 0.3)
 

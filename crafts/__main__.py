@@ -48,6 +48,10 @@ def letters_main(argv):
     ap.add_argument("--duplex", choices=["long", "short"], default="long",
                     help="the edge the printer turns the sheet on for the back page (default long, the usual "
                          "for portrait letter; switch if the guides come out upside down behind the pieces)")
+    ap.add_argument("--tabs", choices=["v", "classic"], default="v",
+                    help="glue layout: v (default: flaps on the faces along the straight edges, V-cut teeth on the "
+                         "wall strip along the curves, sized from the curve) or classic (long glue tabs on the wall "
+                         "strip all round, as before). --instructions-only takes it from the job")
     ap.add_argument("--name", help="project name (default '3D paper letters: ...')")
     ap.add_argument("--slug", help="job folder name after the date (default paper-letters-<letters>)")
     ap.add_argument("--out", help="jobs folder (default $VEVOR_JOBS_DIR or ~/Stickers/jobs)")
@@ -81,7 +85,7 @@ def letters_main(argv):
                                              ribs=a.ribs, name=a.name, template_dir=a.template_dir, font=a.font,
                                              min_feature=a.min_feature, thin=a.thin, slug=a.slug,
                                              pattern=a.pattern, pattern_scale=a.pattern_scale,
-                                             guides=a.guides, duplex=a.duplex)
+                                             guides=a.guides, duplex=a.duplex, tabs=a.tabs)
     except (ValueError, letters.LayoutError, fontglyphs.GlyphError) as e:   # PatternError is a ValueError
         print(f"vevor-crafts letters: {e}", file=sys.stderr)
         return 2
