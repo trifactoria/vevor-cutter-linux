@@ -82,6 +82,12 @@ optical eye, no contour-cut support) from Linux.
   `Traced.n_outer` (nest.footprint fills them all). Vinyl pages: no marks, no print.pdf. `docs/image-stickers.md`,
   tests `tests/test_trace.py` (synthetic pictures; the six sample pictures from `$VEVOR_TRACE_PICTURES` if present),
   before/after pictures `scripts/trace-pictures.py IMAGE_DIR OUT_DIR`.
+- `stickers/leaves.py`: `vevor-stickers leaves SHEET.png... --names "A,B,.." [--leaf-names] [--width-in 1.8]
+  [--max-height-in 3] [--font] [--paper cardstock-65lb]`: leaf-shaped hang tags from sheets of leaf pictures
+  (3 x 2, cream plate in each, stem hole): split into leaves, find the plate ellipse, paint it clean, fit the
+  name, trace with `trace_image(keep_holes_near_top=True, bg_tol=10)` (the stem hole is cut, enlarged to 4 mm
+  if under 3.5 mm, 2 mm of paper round it). One page per leaf type. `docs/leaf-labels.md`, tests
+  `tests/test_leaves.py`, pictures `scripts/leaf-pictures.py OUT_DIR SHEET...`.
 - `crafts/`: `vevor-crafts`, paper crafts as print-and-cut jobs (see
   `crafts/README.md`). Images and texts come from the user's own config
   directory, never from the repo.

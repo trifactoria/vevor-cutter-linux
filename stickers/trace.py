@@ -33,6 +33,11 @@ SIMPLIFY_MM = 0.25       # Douglas-Peucker tolerance (the border is grown by thi
 HOLE_MIN_MM = 6.0        # a background island is a real cut-out only if this wide ...
 HOLE_MIN_MM2 = 60.0      # ... and at least this large (a thin white ring is not)
 DUST_MM2 = 0.3           # specks of art smaller than this are dropped (with a warning)
+TOP_HOLE_MIN_MM = 3.5    # keep_holes_near_top: a cut hole narrower than this is enlarged to ...
+TOP_HOLE_MM = 4.0        # ... this diameter (a stem hole for twine)
+TOP_HOLE_RING_MM = 2.0   # paper kept around that hole (the cut line is pushed out to leave this much)
+TOP_HOLE_ZONE = 0.25     # the hole's centre must be in this top fraction of the art's height
+TOP_HOLE_MIN_MM2 = 0.5   # smaller enclosed specks are not holes
 
 PAPER_KEYS = {"labels": "labels-2x-half-letter", "cardstock": "cardstock-65lb", "vinyl": "vinyl"}
 
@@ -60,6 +65,7 @@ class Traced(Sticker):
     offset: tuple = (0, 0)           # sticker (0, 0) in the resized source image, px
     scale: float = 1.0               # final px per source px
     border_px: float = 0.0
+    top_hole: tuple = None           # (x, y, diameter_mm) in sticker px, when keep_holes_near_top found one
 
 
 def _background(rgb):
@@ -107,9 +113,15 @@ def _simplify(c, eps):
 
 def trace_image(src, width_in=WIDTH_IN, border_mm=BORDER_MM, label="", bg_tol=BG_TOL,
                 close_mm=CLOSE_MM, smooth_mm=SMOOTH_MM, simplify_mm=SIMPLIFY_MM,
-                hole_min_mm=HOLE_MIN_MM, hole_min_mm2=HOLE_MIN_MM2):
+                hole_min_mm=HOLE_MIN_MM, hole_min_mm2=HOLE_MIN_MM2, keep_holes_near_top=False,
+                top_hole_min_mm=TOP_HOLE_MIN_MM, top_hole_mm=TOP_HOLE_MM, top_hole_ring_mm=TOP_HOLE_RING_MM):
     """src: a path or a PIL image.  Returns a Traced sticker, width_in wide before the border is added
-    (the picture's width), with the outline (paths, px at 300 dpi) around the art."""
+    (the picture's width), with the outline (paths, px at 300 dpi) around the art.
+
+    keep_holes_near_top: the small enclosed background island in the top quarter of the art (a stem or
+    hanging hole) is cut as a hole too, which the size rules above would drop.  Its diameter is the
+    picture's if that is at least top_hole_min_mm, else top_hole_mm; the cut line is pushed out to leave
+    top_hole_ring_mm of paper round it.  Traced.top_hole = (x, y, diameter_mm) in sticker px."""
     im = Image.open(src) if not isinstance(src, Image.Image) else src
     if not label and not isinstance(src, Image.Image):
         label = Path(str(src)).stem
@@ -153,6 +165,25 @@ def trace_image(src, width_in=WIDTH_IN, border_mm=BORDER_MM, label="", bg_tol=BG
                 holes |= hl == k
     art = (nonbg & ~holes).astype(np.uint8)
 
+    # a small hole near the top (stem hole): found here, cut as a circle later
+    top = None
+    if keep_holes_near_top:
+        small = (enclosed & ~holes).astype(np.uint8)
+        ys = np.where(nonbg.any(axis=1))[0]
+        zone_y = ys.min() + TOP_HOLE_ZONE * (ys.max() - ys.min())
+        nh, hl, st, cen = cv2.connectedComponentsWithStats(small, connectivity=4)
+        cands = [k for k in range(1, nh) if st[k, cv2.CC_STAT_AREA] >= TOP_HOLE_MIN_MM2 * MM * MM
+                 and cen[k][1] <= zone_y]
+        if cands:
+            k = max(cands, key=lambda k: st[k, cv2.CC_STAT_AREA])
+            d_meas = 2 * np.sqrt(st[k, cv2.CC_STAT_AREA] / np.pi) / MM
+            d = d_meas if d_meas >= top_hole_min_mm else top_hole_mm
+            top = (float(cen[k][0]), float(cen[k][1]), float(d))
+            if d != d_meas:
+                warnings.append(f"hole near the top is {d_meas:.1f} mm wide in the picture: cut as {d:g} mm")
+        else:
+            warnings.append("no hole found near the top of the picture")
+
     # dust
     nc, cl, st, _ = cv2.connectedComponentsWithStats(art, connectivity=8)
     dust = [k for k in range(1, nc) if st[k, cv2.CC_STAT_AREA] < DUST_MM2 * MM * MM]
@@ -162,6 +193,9 @@ def trace_image(src, width_in=WIDTH_IN, border_mm=BORDER_MM, label="", bg_tol=BG
         if not art.any():
             raise ValueError(f"{label}: no artwork found")
 
+    if top:                                   # the printed ring round the hole is cut away with it
+        cv2.circle(art, (int(round(top[0])), int(round(top[1]))), int(np.ceil(top[2] / 2 * MM)), 0, -1)
+
     # smooth: close, round the staircase, never smaller than the art itself; then the border
     m = cv2.morphologyEx(art, cv2.MORPH_CLOSE, disk(odd(close_mm * MM)))
     if smooth_mm > 0:
@@ -169,6 +203,13 @@ def trace_image(src, width_in=WIDTH_IN, border_mm=BORDER_MM, label="", bg_tol=BG
     m = m | art
     m = cv2.dilate(m, disk(odd(2 * grow)))
     m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, disk(odd(close_mm * MM)))
+    hole_poly = None
+    if top:
+        r_ring = int(round((top[2] / 2 + top_hole_ring_mm + simplify_mm) * MM))
+        cv2.circle(m, (int(round(top[0])), int(round(top[1]))), r_ring, 1, -1)
+        t = np.linspace(0, 2 * np.pi, 48, endpoint=False)
+        hole_poly = np.stack([top[0] + top[2] / 2 * MM * np.cos(t), top[1] + top[2] / 2 * MM * np.sin(t)], 1)
+        hole_poly = np.round(hole_poly).astype(np.int64)
 
     cs, hier = cv2.findContours(m * 255, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_NONE)
     hier = hier[0]
@@ -182,6 +223,8 @@ def trace_image(src, width_in=WIDTH_IN, border_mm=BORDER_MM, label="", bg_tol=BG
         h = [_simplify(cs[i], e) for i in holes_i]
         o = [p for p in o if len(p) >= 3]
         h = [p for p in h if len(p) >= 3]
+        if hole_poly is not None:
+            h.append(hole_poly)
         paths = o + h
         if segments_cross(paths) == 0:
             break
@@ -207,6 +250,7 @@ def trace_image(src, width_in=WIDTH_IN, border_mm=BORDER_MM, label="", bg_tol=BG
     # art that was filled in (enclosed islands that are not real holes) is part of the picture too
     return Traced(Image.fromarray(rgba, "RGBA"), sticker_paths, label=label, style="trace",
                   warnings=warnings, n_outer=len(o), art=art_crop,
+                  top_hole=None if top is None else (top[0] - x0, top[1] - y0, top[2]),
                   offset=(int(x0 - pad), int(y0 - pad)), scale=scale, border_px=border_mm * MM)
 
 
