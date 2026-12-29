@@ -221,12 +221,18 @@ def _rotate_to_start(pts, extra=()):
 class Ring:
     """A closed contour with the material on its left."""
 
-    def __init__(self, pts, hole=False, name=""):
+    def __init__(self, pts, hole=False, name="", start=None):
+        """start: a point; the ring then starts at its nearest vertex (a flat base corner, where a
+        joint goes on purpose) instead of in the longest stretch between creases."""
         raw = dedupe(list(pts))
-        self._setup(_rotate_to_start(raw))
-        tight = {self.pts[z[4]] for z in tight_zones(self)}       # folds too: keep the joint away from them
-        if tight:
-            self._setup(_rotate_to_start(raw, {i for i, p in enumerate(raw) if p in tight}))
+        if start is not None:
+            k = min(range(len(raw)), key=lambda i: math.dist(raw[i], start))
+            self._setup(raw[k:] + raw[:k])
+        else:
+            self._setup(_rotate_to_start(raw))
+            tight = {self.pts[z[4]] for z in tight_zones(self)}       # folds too: keep the joint away from them
+            if tight:
+                self._setup(_rotate_to_start(raw, {i for i, p in enumerate(raw) if p in tight}))
         self.hole = hole
         self.name = name
 
@@ -283,9 +289,11 @@ class Ring:
 class Outline:
     """Outer ring plus counters of a letter, in letter space (y up, min corner at 0, 0)."""
 
-    def __init__(self, ch, height_in=None, simplify_in=0.004, polys=None):
+    def __init__(self, ch, height_in=None, simplify_in=0.004, polys=None, flats=None):
         """`ch` at `height_in` from the bundled Poppins outlines, or `polys`: one part of a glyph (an
-        outer contour and its holes) already in inches, y up (see letters.Word)."""
+        outer contour and its holes) already in inches, y up (see letters.Word).  flats: the flat
+        bottom edges [(xa, xb)] in the coordinates of `polys` (flatbase.cut_part); the outer ring then
+        starts at the first one's left corner and `bases` holds their arc-length spans."""
         if polys is None:
             contours = load_glyph(ch)
             cap = height_in
@@ -301,19 +309,33 @@ class Outline:
         self.height = max(ys) - y0
         areas = [signed_area(p) for p in polys]
         outer_i = max(range(len(polys)), key=lambda i: abs(areas[i]))
+        self.flats = sorted((a - x0, b - x0) for a, b in flats) if flats else []
         rings = []
         for i, p in enumerate(polys):
             hole = i != outer_i
             ccw = areas[i] > 0
             if ccw == hole:                      # outer must be ccw, counters cw
                 p = p[::-1]
-            rings.append(Ring(p, hole=hole))
+            start = (self.flats[0][0], 0.0) if self.flats and not hole else None
+            rings.append(Ring(p, hole=hole, start=start))
         rings.sort(key=lambda r: r.hole)
         # counters in reading order, top to bottom
         rings[1:] = sorted(rings[1:], key=lambda r: -sum(p[1] for p in r.pts) / r.n)
         for k, r in enumerate(rings):
             r.name = "outer" if k == 0 else f"counter {k}"
         self.rings = rings
+        self.bases = {}                          # {ring index: [(s0, s1)]}: the flat base edges
+        if self.flats:
+            ring = rings[0]
+            spans = []
+            for a, b in self.flats:
+                ia = min(range(ring.n), key=lambda i: math.dist(ring.pts[i], (a, 0.0)))
+                ib = min(range(ring.n), key=lambda i: math.dist(ring.pts[i], (b, 0.0)))
+                sa, sb = ring.s[ia], ring.s[ib]
+                if sb <= sa or math.dist(ring.pts[ia], (a, 0.0)) > 1e-6 or math.dist(ring.pts[ib], (b, 0.0)) > 1e-6:
+                    raise GeometryError("flat base: the base corners are not on the outer contour")
+                spans.append((sa, sb))
+            self.bases = {0: spans}
 
     @property
     def outer(self):
@@ -575,6 +597,60 @@ def choose_splits(ring, breaks, max_body=MAX_BODY_IN, overlap=OVERLAP_IN, before
         n += 1
         if n > 12:
             raise GeometryError(f"{ring.name}: cannot split the wall")
+
+
+def choose_splits_bases(ring, breaks, bases, max_body=MAX_BODY_IN, overlap=OVERLAP_IN, before=0.15, spans=()):
+    """choose_splits for a ring with flat base edges (bases: [(s0, s1)], the first starting at 0): each
+    base is one segment of its own (the BASE plate), its joints at its two corners (creases on
+    purpose: the overlap tab folds up there); the stretches between are split as choose_splits does,
+    and never inside a glue tab (spans: [(b0, b1, ...)]): a joint sits between two teeth or where
+    there is no tab, so no sliver of a tooth is left at a segment end."""
+    creases = [b.s for b in breaks if b.kind == "crease"]
+    P = ring.perimeter
+    is_base = {(round(a, 9), round(b, 9)) for a, b in bases}
+    tabs = [(sp[0], sp[1]) for sp in spans]
+    ends = sorted({e for t in tabs for e in t})
+
+    def free(s):
+        for c in creases:
+            d = (c - s) % P
+            if d <= overlap + 0.15 or d >= P - before:
+                return False
+        return not any(b0 + 1e-6 < s < b1 - 1e-6 for b0, b1 in tabs)
+
+    def candidates(ideal):
+        grid = [ideal + sgn * step * 0.05 for step in range(0, 61) for sgn in (1, -1)]
+        near = [e for e in ends if abs(e - ideal) <= 3.0]
+        return sorted(grid + near, key=lambda x: abs(x - ideal))
+
+    fixed = sorted({0.0, P} | {a for a, _ in bases} | {b for _, b in bases})
+    out = [0.0]
+    for a, b in zip(fixed, fixed[1:]):
+        if (round(a, 9), round(b, 9)) in is_base:
+            if b - a > max_body + 1e-9:
+                raise GeometryError(f"{ring.name}: the flat base is {b - a:.1f} in, longer than a strip segment")
+            out.append(b)
+            continue
+        for n in range(max(1, math.ceil((b - a) / max_body - 1e-9)), 13):
+            pts, ok = [], True
+            for k in range(1, n):
+                ideal = a + k * (b - a) / n
+                found = None
+                for x in candidates(ideal):
+                    if (pts[-1] if pts else a) + 0.8 < x < b - 0.8 and free(x):
+                        found = x
+                        break
+                if found is None:
+                    ok = False
+                    break
+                pts.append(found)
+            seq = [a] + pts + [b]
+            if ok and max(y - x for x, y in zip(seq, seq[1:])) <= max_body + 1e-9:
+                out += pts + [b]
+                break
+        else:
+            raise GeometryError(f"{ring.name}: cannot split the wall")
+    return out
 
 
 # ------------------------------------------------------------------ V tabs and face flaps (tabs="v")
@@ -1000,6 +1076,11 @@ class TabPlan:
 def plan_v(outline, flaps=True, reach_check=True):
     """[TabPlan per ring]: flaps on the straight runs (when `flaps`), teeth and long tabs elsewhere."""
     runs = {ri: straight_runs(r) for ri, r in enumerate(outline.rings)}
+    for ri, spans in getattr(outline, "bases", {}).items():
+        # a flat base edge has no face flaps: the BASE plate carries its own tabs to both faces
+        P = outline.rings[ri].perimeter
+        runs[ri] = [(r0, r1) for r0, r1 in runs[ri]
+                    if not any(min(r1 + off, b) - max(r0 + off, a) > 1e-6 for a, b in spans for off in (0.0, -P))]
     fl = plan_flaps(outline, runs) if flaps else {ri: [] for ri in runs}
     out = []
     for ri, ring in enumerate(outline.rings):
@@ -1039,14 +1120,23 @@ def build_wall(ch, outline, depth, tab=TAB_IN, anchor_of=None, ribs=(), reach_ch
     joint_no = 0
     for ri, ring in enumerate(outline.rings):
         breaks = plan_breaks(ring)
+        bases = getattr(outline, "bases", {}).get(ri, [])
         if mode == "v":
             spans = [sp[:5] for sp in v_plan[ri].spans]
+        else:
+            spans = [sp + (T,) for sp in tab_spans(ring, breaks, tab, outline if reach_check else None)]
+        if bases:
+            try:
+                splits = choose_splits_bases(ring, breaks, bases, before=JOINT_CREASE_IN if mode == "v" else 0.15,
+                                             spans=spans)
+            except GeometryError:
+                splits = choose_splits_bases(ring, breaks, bases, spans=spans)
+        elif mode == "v":
             try:
                 splits = choose_splits(ring, breaks, before=JOINT_CREASE_IN)
             except GeometryError:
                 splits = choose_splits(ring, breaks)
         else:
-            spans = [sp + (T,) for sp in tab_spans(ring, breaks, tab, outline if reach_check else None)]
             splits = choose_splits(ring, breaks)
         nseg = len(splits) - 1
         joints0 = joint_no
@@ -1098,6 +1188,12 @@ def build_wall(ch, outline, depth, tab=TAB_IN, anchor_of=None, ribs=(), reach_ch
                     kind = "mountain" if b.phi > 0 else "valley"
                     x = b.s - sa
                     folds.append(([(x, T), (x, T + D)], kind))
+            corner = [i for i in range(ring.n) if abs(ring.s[i] - sb % ring.perimeter) < 1e-6]
+            if bases and corner and any(abs(sb % ring.perimeter - c % ring.perimeter) < 1e-6
+                                        for sp in bases for c in sp):
+                # a joint on a base corner: the overlap tab folds up there, along the joint
+                folds.append(([(L, T + m), (L, T + D - m)], "mountain" if ring.turn[corner[0]] > 0 else "valley"))
+            base = any(abs(sa - a) < 1e-6 and abs(sb - b) < 1e-6 for a, b in bases)
             if anchor_of:
                 for num, s in anchor_of(ri):
                     if sa - 1e-9 <= s < sb - 1e-9:
@@ -1105,7 +1201,10 @@ def build_wall(ch, outline, depth, tab=TAB_IN, anchor_of=None, ribs=(), reach_ch
             labels.append((L + ov / 2 - 0.02, T + D / 2, f"J{jn}", 0.17, -90, (40, 40, 40)))
             labels.append((0.12, T + 0.3, f"J{jp}", 0.15, -90, (40, 40, 40)))
             meta = {"ring": ri, "s0": sa, "s1": sb, "body": L, "joint_end": jn, "joint_start": jp,
-                    "width": 2 * T + D, "title": (f"{pid}", f"{ring.name}, from {sa:.1f} in"), "marks": []}
+                    "width": 2 * T + D, "title": (f"{pid}", f"{ring.name}, from {sa:.1f} in"), "marks": [],
+                    "base": base}
+            if base:
+                meta["title"] = (f"{pid} BASE", f"flat bottom {L:.1f} x {D:.1f} in, ends fold up")
             if mode == "v":
                 mine = [sp for sp in v_plan[ri].spans if sp[0] < sb - 1e-9 and sp[1] > sa + 1e-9]
                 flap_len = 0.0
@@ -1181,20 +1280,35 @@ def plan_ribs(outline, depth, n_scans=3, min_len=0.8, max_len=8.4):
     chords = []
     clear = WALL_T_IN + 0.015
     for fr in fracs:
-        y = outline.height * fr
-        for xa, xb in scan_intervals(outline, y):
-            # move each end in until the paper-thickness clearance holds (the wall may run slanted)
-            x0, x1 = xa, xb
-            while x0 < x1 and outline.clearance((x0, y)) < clear:
-                x0 += 0.004
-            while x1 > x0 and outline.clearance((x1, y)) < clear:
-                x1 -= 0.004
-            c = x1 - x0
-            if c < min_len or c > max_len:
-                continue
-            chord = _rib_tabs(outline, y, x0, x1)
-            if chord is not None:
-                chords.append(chord)
+        y0 = outline.height * fr
+        for dy in (0.0, -0.1, 0.1, -0.2, 0.2, -0.3, 0.3):
+            got = _chords_at(outline, y0 + dy, clear, min_len, max_len)
+            if got is not None:
+                chords += got
+                break
+    return chords
+
+
+def _chords_at(outline, y, clear, min_len, max_len):
+    """The rib chords on the scan line at y, or None when one would leave the letter (the line grazes a
+    contour that runs nearly level, so the chord's middle is closer to it than the paper clearance)."""
+    chords = []
+    for xa, xb in scan_intervals(outline, y):
+        # move each end in until the paper-thickness clearance holds (the wall may run slanted)
+        x0, x1 = xa, xb
+        while x0 < x1 and outline.clearance((x0, y)) < clear:
+            x0 += 0.004
+        while x1 > x0 and outline.clearance((x1, y)) < clear:
+            x1 -= 0.004
+        c = x1 - x0
+        if c < min_len or c > max_len:
+            continue
+        n = max(2, int((x1 - x0) / 0.05))
+        if not all(outline.inside((x0 + (x1 - x0) * i / n, y), margin=WALL_T_IN) for i in range(n + 1)):
+            return None
+        chord = _rib_tabs(outline, y, x0, x1)
+        if chord is not None:
+            chords.append(chord)
     return chords
 
 
@@ -1374,11 +1488,14 @@ class Letter:
     """All pieces of one letter at one size."""
 
     def __init__(self, ch, height=8.5, depth=1.5, ribs=3, scale=1.0, outline=None, tag=None, tabs="classic",
-                 flaps=True):
+                 flaps=True, foot="auto"):
         """The Poppins letter `ch` at `height`, or a ready `outline` (a font glyph part, see
         letters.Word): then `ch` is the character as typed and `tag` the piece id prefix.
         tabs: "classic" (glue tabs on the wall strip all round) or "v" (flaps on the faces along the
-        straight runs, V-cut teeth on the strip along the curves; flaps=False: teeth and long tabs only)."""
+        straight runs, V-cut teeth on the strip along the curves; flaps=False: teeth and long tabs only).
+        An outline with flat base edges (flatbase.cut_part) gets the BASE plate (a strip segment) and,
+        with foot="auto", a FOOT plate when its centre of mass is not well inside the flat edges
+        (foot=False: never; foot=(x0, x1): that span)."""
         if tabs not in TAB_MODES:
             raise ValueError(f"tabs must be one of {', '.join(TAB_MODES)}")
         if outline is None:
@@ -1402,7 +1519,25 @@ class Letter:
         self._mark_rib_ends()
         self.front = self._face("front")
         self.back = self._face("back")
-        self.pieces = [self.front, self.back] + self.wall + self.rib_pieces
+        self.foot = None
+        self.standing = None
+        if o.flats:
+            from . import flatbase
+            own = flatbase.stability(o)
+            span = None
+            if foot == "auto" and not own["ok"]:
+                span = flatbase.foot_span(o)
+            elif foot not in ("auto", False, None):
+                span = tuple(foot)
+            if span is not None:
+                self.foot = flatbase.build_foot(self.tag, span, own["contact"], self.depth)
+            self.standing = {"own": own, "with_foot": flatbase.stability(o, foot=span) if span else None}
+        self.pieces = [self.front, self.back] + self.wall + self.rib_pieces + ([self.foot] if self.foot else [])
+
+    @property
+    def base_pieces(self):
+        """The BASE plate(s): the wall segments along the flat bottom edges."""
+        return [p for p in self.wall if p.meta.get("base")]
 
     # anchors: numbered points on the contours, printed on the faces and on the wall
     def _anchors(self):

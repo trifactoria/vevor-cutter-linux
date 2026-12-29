@@ -193,6 +193,63 @@ under 0.3 mm per segment. `Letter.strip_lengths()` and `verify()` now check stri
 * one scale for the word, baselines kept, thin parts at least the limit after `thicken`
   (`tests/test_crafts_fontletters.py`).
 
+### Flat bottoms for letters that stand (`--flat-base [IN]`)
+
+A letter on a desk or a dresser stands on its bottom wall. A round or pointed bottom (U, C, O, a
+lowercase c or y) rocks or rolls. `--flat-base` (default 0.35 in when given without a number) cuts
+each letter's outline flat along a horizontal line and turns the stretch of wall strip on that edge
+into a **BASE plate** (`crafts/flatbase.py`):
+
+![CURLY with flat bottoms](img/flatbase-letters.png)
+
+* **Where the cut goes.** A bottom that is already a flat bar (at 1 mm above the lowest point the
+  outline is at least 1 in wide and at least 60 % as wide as at the requested height: the foot of an
+  L, the flared stem of the Shrikhand Y) is only trued up, cut 1 mm up, so it keeps its shape. Any
+  other bottom is cut at IN above its lowest point; if the flat edge there is under 1 in, deeper (in
+  0.05 in steps, at most 1 in) until it is 1 in wide. A counter that would reach below the line is an
+  error (use a smaller value). Two feet give two flat edges and two base plates.
+* **The BASE plate** is the wall segment along the flat edge, always W1 (the outer contour starts at
+  the base's left corner): the flat width x the depth, with a long glue tab to each face (the faces
+  get no flaps on that edge) and the joints at its two corners, so its J tab and the J tab of the last
+  strip fold up there (a fold line across each). It is 100 lb like the walls and carries the pattern
+  on its outer side, the underside (the cut files keep one wall pattern; it costs nothing).
+  The other strips are split as before, but never inside a V tooth.
+* **The standing check** (`flatbase.stability`, 2D): the centre of the face's area (the silhouette;
+  for a box of even depth that is the centre of mass) must project inside the contact span (the flat
+  edges). It is in `job.json` (`standing`: cut, trim, contact span, centre of mass, margin) and the
+  CLI prints it. When the centre is outside, closer than 0.15 in to an end, or the contact is under
+  1 in, the letter gets a **FOOT** (`flatbase.build_foot`): one piece twice the depth tall, folded in
+  half and glued flat (double card), 1.5 x the contact width, at least 1 in, reaching 0.5 in past the
+  centre of mass either way; the base's place is printed on it and it glues under the base. Pieces
+  list, sheets ("base W1", "foot"), the parts page, the map note, the join step (fold the corner
+  tabs), a Foot step and the Finish step all mention them.
+
+"CURLY" in Shrikhand capitals at 8.5 in (shrunk to 78 %, 6.5 in tall, to fit the sheets):
+
+| letter | cut | flat base | centre of mass from the nearer end | foot |
+|---|---|---|---|---|
+| C | 0.35 in | 3.0 in | 1.40 in inside | no |
+| U | 0.35 in | 3.2 in | 0.89 in inside | no |
+| R | 0.35 in, two legs: two base plates | 6.9 in span | 2.77 in inside | no |
+| L | flat bar, 1 mm | 5.2 in | 2.31 in inside | no |
+| Y | flat bar, 1 mm (flared stem) | 3.1 in | 0.60 in inside | no |
+
+None needs a foot. A lowercase Shrikhand y does: its tail puts the centre of mass 0.55 in outside
+its 2.9 in base, so it gets a 4.6 in foot (0.5 in margin):
+
+![The base plate and a foot](img/flatbase-pieces.png)
+
+![Assembled, and seen from below](img/flatbase-assembled.png)
+
+![A lowercase y on its foot](img/flatbase-foot.png)
+
+Tests: `tests/test_crafts_flatbase.py` (the cut on a disk, a flat bar, a narrow vee, two feet,
+counters; the BASE segment, its tabs, corner folds and strip lengths in both layouts; a leaning
+stroke that falls over without a foot and stands with one; CURLY stands; the lowercase y needs a foot;
+the project, the instructions, `--instructions-only`, the CLI). Pictures:
+`scripts/letters-flatbase-pictures.py [OUT_DIR]`. Untested on paper: that the corner-folded J tabs
+hold the base square, and how firmly a 6.5 in letter stands on a 3 in base.
+
 ## Sheets and paper
 
 Faces go on their own sheets, **80 lb cardstock** (`cardstock-80lb`); wall strips and ribs on

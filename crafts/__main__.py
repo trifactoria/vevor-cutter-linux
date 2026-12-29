@@ -52,6 +52,12 @@ def letters_main(argv):
                     help="glue layout: v (default: flaps on the faces along the straight edges, V-cut teeth on the "
                          "wall strip along the curves, sized from the curve) or classic (long glue tabs on the wall "
                          "strip all round, as before). --instructions-only takes it from the job")
+    ap.add_argument("--flat-base", type=float, nargs="?", const=0.35, default=None, metavar="IN",
+                    help="cut every letter flat at the bottom so it stands on a desk: IN inches above its lowest "
+                         "point (default 0.35; a bottom that is already a flat bar is only trued up, a narrow one is "
+                         "trimmed deeper to 1 in). The wall gets a BASE plate there, and a letter whose centre of "
+                         "mass is not well inside the base gets a FOOT plate under it. --instructions-only takes it "
+                         "from the job")
     ap.add_argument("--name", help="project name (default '3D paper letters: ...')")
     ap.add_argument("--slug", help="job folder name after the date (default paper-letters-<letters>)")
     ap.add_argument("--out", help="jobs folder (default $VEVOR_JOBS_DIR or ~/Stickers/jobs)")
@@ -85,7 +91,8 @@ def letters_main(argv):
                                              ribs=a.ribs, name=a.name, template_dir=a.template_dir, font=a.font,
                                              min_feature=a.min_feature, thin=a.thin, slug=a.slug,
                                              pattern=a.pattern, pattern_scale=a.pattern_scale,
-                                             guides=a.guides, duplex=a.duplex, tabs=a.tabs)
+                                             guides=a.guides, duplex=a.duplex, tabs=a.tabs,
+                                             flat_base=a.flat_base)
     except (ValueError, letters.LayoutError, fontglyphs.GlyphError) as e:   # PatternError is a ValueError
         print(f"vevor-crafts letters: {e}", file=sys.stderr)
         return 2
@@ -96,6 +103,10 @@ def letters_main(argv):
         segs = sum(len(L.wall) for L in g.parts)
         ribs = sum(len(L.rib_pieces) for L in g.parts)
         print(f"{g.ch}: {g.height:.1f} x {g.width:.1f} in, {segs} wall segments, {ribs} ribs")
+    for r in word.standing():
+        foot = f", FOOT {r['foot_in']:.1f} in (margin {r['margin_foot_in']:.2f} in)" if r["foot"] else ""
+        print(f"{r['tag']} stands: base {r['contact_in']:.1f} in ({r['cut']}, {r['trim_in']:.2f} in), centre of "
+              f"mass {abs(r['margin_in']):.2f} in {'inside' if r['margin_in'] >= 0 else 'OUTSIDE'} it{foot}")
     warns = word.warnings() + letters.build_project.pattern_warnings
     if warns:
         print(f"{len(warns)} warnings:")

@@ -149,6 +149,14 @@ optical eye, no contour-cut support) from Linux.
   chords). `--tabs classic` is byte-identical to before (`Letter` defaults to classic; `Word`/`build_project`
   default to v; a face too big with flaps falls back to `flaps=False`). Pictures `crafts/tabviews.py`,
   `scripts/letters-tabs-pictures.py`; tests `tests/test_crafts_vtabs.py`; `docs/paper-letters.md`.
+- Flat bottoms: `letters --flat-base [IN]` (default 0.35; `crafts/flatbase.py`, job.json `flat_base_in`,
+  `standing`). Each part is cut flat (`cut_part`: a flat bar >= 1 in only trued up 1 mm, else IN up, deeper
+  to 1 in wide, max 1 in); `Outline(flats=)` starts the outer ring at the base's left corner, `bases` holds the
+  arc spans; the base is its own wall segment W1 (`meta["base"]`, `Letter.base_pieces`, no face flaps there,
+  J tabs fold at the corners, `choose_splits_bases` never splits inside a tooth). 2D standing check
+  `flatbase.stability` (face centroid over the contact span); a FOOT (`kind "foot"`, folded double plate,
+  `Letter(foot="auto"|False|span)`) when the margin is under 0.15 in. Without `--flat-base` nothing changes.
+  `docs/paper-letters.md`, tests `tests/test_crafts_flatbase.py`, pictures `scripts/letters-flatbase-pictures.py`.
 - pnc printing by part and state: `library.print_plan(folder, scope=page|group|unprinted|all, page)`
   (batches by paper in first-appearance order), `print_runs` (duplex files with `sides=two-sided-*-edge`,
   several files in one lp job, shared-PDF pages as a page list), `/api/print-plan`, `/api/print` with
