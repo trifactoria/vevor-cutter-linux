@@ -55,9 +55,13 @@ Tests: `tests/test_leaves.py` (synthetic sheets; the two real sheets from `$VEVO
 
 ```
 vevor-stickers leaves oak.png maple.png ... olive.png \
-    --names "Lentils,Chickpeas,Black Beans,White Rice,Basmati Rice,Quinoa,Oats,Flour,Sugar,Pasta" \
-    --only "coffee=Coffee*6" --name "Leaf tags (single leaves)" --slug leaf-tags-single-leaves
+    --names "Lentils,Chickpeas,Black Beans,White Rice,Basmati Rice,Quinoa,Oats,Flour,Sugar,Pasta,Coffee" \
+    --name "Leaf tags (single leaves)" --slug leaf-tags-single-leaves
 ```
+
+Every name, Coffee included, goes on every ordinary leaf type: eleven tags fit one page of each of the
+12 leaf types (the 13th picture, `coffee.png`, a coffee-bean leaf, is still supported but left out of this
+project: a name is not a leaf).  More names than fit one sheet spill onto a second page (`Oak 1/2`).
 
 A file with one connected leaf is a single tag (auto-detected: one leaf per file for every file);
 `--single` forces it and drops any other piece (halo specks, a stray blob), keeping the biggest.  The leaf

@@ -279,6 +279,18 @@ class SingleLeaf(unittest.TestCase):
             LV.make_project([f], ["A"], single=True, jobs_dir=t, date="2026-01-06", log=log.append)
             self.assertTrue(any("plate is only" in l for l in log), log)
 
+    def test_eleven_names_on_every_ordinary_leaf_one_page_each(self):
+        with tempfile.TemporaryDirectory() as t:
+            for n in ("oak", "willow"):
+                single_leaf(narrow=n == "willow").save(Path(t) / f"{n}.png")
+            names = "Lentils,Chickpeas,Black Beans,White Rice,Basmati Rice,Quinoa,Oats,Flour,Sugar,Pasta,Coffee"
+            with contextlib.redirect_stdout(io.StringIO()):
+                rc = cli.main(["leaves", str(Path(t) / "oak.png"), str(Path(t) / "willow.png"), "--names", names,
+                               "--jobs-dir", t, "--date", "2026-01-08", "--slug", "e", "--name", "Eleven"])
+            self.assertEqual(rc, 0)
+            job = json.loads((Path(t) / "2026-01-08-e" / "job.json").read_text())
+            self.assertEqual([(p["id"], p["stickers"]) for p in job["pages"]], [("oak", 11), ("willow", 11)])
+
     def test_parse_only(self):
         self.assertEqual(LV.parse_only(["coffee=Coffee*3", "x=A, B"]), {"coffee": ["Coffee"] * 3, "x": ["A", "B"]})
 

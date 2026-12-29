@@ -178,3 +178,40 @@ blue marks) and a PDF with the same geometry. Pictures: `scripts/letters-font-pi
 * Feeding and cutting 100 lb cover stock with the printer and the SK720T (blade depth, force), and
   how the 3 to 4 mm wide notch tips hold in it.
 * The papier-mache steps are the usual recipe, not tried on these letters.
+
+## A printed pattern instead of paint (`--pattern`)
+
+```
+vevor-crafts letters Hay --font F.ttf --pattern PICTURE.png [--pattern-scale 3]
+```
+
+The picture is printed on the outside, so the finished letters need no painting (seal them with thinned PVA).
+Only `print.pdf` changes: the cut files are byte for byte the same as without `--pattern`, and the plain
+project stays as it was (give the patterned one its own `--slug`; the picture is copied into the job folder
+as `pattern.<ext>`, and `job.json` has a `pattern` entry).
+
+- **One printed sheet for the word.** The picture is tiled over word coordinates (inches from the first letter,
+  up from the baseline), mirrored tiles (every second tile flipped, so no seam shows), `--pattern-scale` inches
+  per picture (default 3).  Every face and wall uses the same plane, so the pattern runs on from one letter to
+  the next.  A letter that repeats in the word is printed once, at its first place.
+- **Faces.** Clipped to the face outline (counters left out).  The back is the same plane seen from behind: the
+  mirror image of the front print.
+- **Wall strips.** The outer side carries the pattern, continuing over the front edge: the strip at arc
+  length s and depth z shows the pattern at the front edge point plus the outward normal times z, so it
+  joins the face at the front fold and runs on along the outline, segment after segment.  Glue tabs keep the
+  grey hatch, ribs stay plain.  At the back fold the strip does not match the back face, and round a tight curve
+  the strip is stretched (the pattern fans out along the normals).
+- **Labels and folds** stay readable: small text has a cream halo (and is darker), fold lines have a white
+  underlay.  The face labels ("FRONT", the numbers) are printed on the outside as before.
+- **Resolution.** The picture is resampled (Lanczos) to the print resolution; under 150 dpi effective
+  (picture width in px / `--pattern-scale`) the command warns, and the warning is in `job.json`.  A 1024 px
+  picture at 3 in is 341 dpi.
+- The printed faces end exactly at the cut line: a cut that is a millimetre off shows a cream edge (no bleed).
+
+![the faces of two neighbouring letters, one printed sheet](img/letters-pattern-faces.png)
+![a wall-strip sheet](img/letters-pattern-walls.png)
+![the assembled word](img/letters-pattern-assembled.png)
+
+The pictures use a drawn stand-in pattern (`crafts.pattern.demo_pattern`), made by
+`scripts/letters-pattern-pictures.py [WORD] [OUT]` (`--pattern IMAGE` for your own).  Tests:
+`tests/test_crafts_pattern.py`.
