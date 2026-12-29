@@ -116,7 +116,7 @@ class Stickers(unittest.TestCase):
             tr = C.make_sticker(p, "Black Beans" if p.plate else None)
             self.assertEqual(tr.problems, [], p.name())
             self.assertEqual(T.segments_cross(tr.paths), 0)
-            self.assertGreaterEqual(tr.art_gap_mm, T.BORDER_MM - 0.4)
+            self.assertGreaterEqual(tr.art_gap_mm, C.BORDER_MM - 0.4)
             self.assertLess(tr.tips["tip_loss"], 0.002)
 
     def test_name_ink_is_inside_the_plate_and_green(self):
@@ -172,14 +172,20 @@ class Projects(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             folders, logs = self.run_collection(synthetic_sheet(), tmp, ["Oats", "Flour", "Black Beans", "Coffee"])
             self.assertEqual(sorted(f.name for f in folders.values()),
-                             ["2030-01-02-nouveau-labels-by-shape", "2030-01-02-nouveau-labels-mixed-set",
-                              "2030-01-02-nouveau-lid-stickers"])
+                             ["2030-01-02-nouveau-hang-tags", "2030-01-02-nouveau-labels-by-shape",
+                              "2030-01-02-nouveau-labels-mixed-set", "2030-01-02-nouveau-lid-stickers"])
             by = json.loads((folders["by-shape"] / "job.json").read_text())
             self.assertEqual(by["name"], "Nouveau labels: one shape per page")
             self.assertGreaterEqual(len(by["pages"]), 3)
             self.assertTrue(all(p["paper"] == "labels-2x-half-letter" for p in by["pages"]))
             mixed = json.loads((folders["mixed"] / "job.json").read_text())
-            self.assertEqual([p["id"] for p in mixed["pages"]], ["mixed-a", "mixed-b"])
+            self.assertEqual([p["id"] for p in mixed["pages"]],
+                             ["mixed-a", "mixed-b", "mixed-a-holes", "mixed-b-holes"])
+            self.assertIn("with twine holes", mixed["pages"][2]["title"])
+            tags = json.loads((folders["tags"] / "job.json").read_text())
+            self.assertEqual(tags["name"], "Nouveau hang tags (with twine holes)")
+            self.assertEqual(tags["paper"], "cardstock-65lb")
+            self.assertEqual([p["id"] for p in tags["pages"]], ["tags-a", "tags-b"])
             self.assertTrue(any("only 3 label shapes" in m for m in logs))      # 4 names, 3 shapes
             lids = json.loads((folders["lids"] / "job.json").read_text())
             self.assertEqual([p["id"] for p in lids["pages"]], ["ornament", "divider"])
@@ -192,6 +198,12 @@ class Projects(unittest.TestCase):
             folders, _ = self.run_collection(synthetic_sheet(), tmp, ["Oats", "Flour"], paper="cardstock-65lb")
             job = json.loads((folders["mixed"] / "job.json").read_text())
             self.assertEqual(job["paper"], "cardstock-65lb")
+            self.assertEqual([p["id"] for p in job["pages"]], ["mixed-a-holes", "mixed-b-holes"])   # holes by default
+            self.assertEqual(json.loads((folders["tags"] / "job.json").read_text())["paper"], "cardstock-65lb")
+            _, no_hole = self.run_collection(synthetic_sheet(), tmp, ["Oats"], paper="cardstock-65lb", hole=False,
+                                             overwrite=True)
+            job = json.loads((folders["mixed"] / "job.json").read_text())
+            self.assertEqual([p["id"] for p in job["pages"]], ["mixed-a", "mixed-b", "mixed-a-holes", "mixed-b-holes"])
 
     def test_cli(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -201,8 +213,172 @@ class Projects(unittest.TestCase):
             rc = cli.main(["collection", str(sheet), "--names", "Oats,Flour", "--jobs-dir", str(jobs),
                            "--date", "2030-01-03", "--font", "fondamento"])
             self.assertEqual(rc, 0)
-            self.assertEqual(len(list(jobs.iterdir())), 3)
+            self.assertEqual(len(list(jobs.iterdir())), 4)
             self.assertEqual(cli.main(["collection", str(sheet), "--jobs-dir", str(jobs), "--date", "2030-01-03"]), 1)
+
+
+def halo_sheet(noise=6.0):
+    """One oval label (art 300 x 190 px, a 40 px green rim, cream plate) on textured paper, with a feathered
+    shadow and a cream halo round it and noise on everything.  Returns (image, art ellipse (cx, cy, a, b))."""
+    rng = np.random.default_rng(3)
+    W, H = 500, 400
+    paper = np.array([252, 244, 232], float)
+    im = np.ones((H, W, 3)) * paper
+    cx, cy, a, b = 250, 200, 150, 95
+    yy, xx = np.mgrid[:H, :W]
+    r = np.sqrt(((xx - cx) / a) ** 2 + ((yy - cy) / b) ** 2)          # 1 at the art's edge
+    edge_px = (r - 1) * (a + b) / 2                                   # signed distance, about, in px
+    halo = np.clip(1 - edge_px / 10, 0, 1) * (edge_px > 0)            # fades out over 10 px
+    im = im * (1 - 0.5 * halo[..., None]) + np.array([225, 205, 170]) * 0.5 * halo[..., None]
+    art = np.clip(0.5 - edge_px / 2, 0, 1)                            # 2 px feathered edge
+    ink = np.where(r[..., None] < 0.72, np.array([250, 236, 205]), np.array([30, 77, 58]))
+    im = im * (1 - art[..., None]) + ink * art[..., None]
+    im += rng.normal(0, noise, im.shape)
+    return Image.fromarray(np.clip(im, 0, 255).astype(np.uint8)), (cx, cy, a, b)
+
+
+def turning(path, step_mm=1.0):
+    """Absolute turning angle (degrees) at each point of a closed path resampled every step_mm."""
+    P = np.asarray(path, float)
+    P = T._resample_closed(P, step_mm * MM)
+    a = P - np.roll(P, 1, axis=0)
+    b = np.roll(P, -1, axis=0) - P
+    return np.degrees(np.abs(np.arctan2(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0], (a * b).sum(axis=1))))
+
+
+class CleanOutline(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.im, cls.ell = halo_sheet()
+        cls.piece = C.classify(C.split_sheet(cls.im), tall_in=3.0, wide_in=3.0)[0]
+
+    def test_tight_mask_is_close_to_the_art_not_the_halo(self):
+        p = self.piece
+        cx, cy, a, b = self.ell
+        k = p.scale_in() * DPI                       # final px per sheet px
+        W, H = C.final_size_px(p)
+        x0, y0 = p.bbox[:2]
+        tight = C.tight_mask(p)
+        loose = cv2.resize(p.mask.astype(np.uint8), (W, H), interpolation=cv2.INTER_NEAREST)
+        true = np.zeros((H, W), np.uint8)
+        cv2.ellipse(true, (int((cx - x0) * k), int((cy - y0) * k)), (int(a * k), int(b * k)), 0, 0, 360, 1, -1)
+        # the tight mask's edge is within 0.5 mm of the real art edge, all round
+        d_true = cv2.distanceTransform(1 - cv2.morphologyEx(true, cv2.MORPH_GRADIENT, np.ones((3, 3), np.uint8)),
+                                       cv2.DIST_L2, 5)
+        edge_t = cv2.morphologyEx(tight, cv2.MORPH_GRADIENT, np.ones((3, 3), np.uint8)) > 0
+        self.assertLess(d_true[edge_t].max() / MM, 0.5)
+        self.assertLess(np.abs(int(tight.sum()) - int(true.sum())) / true.sum(), 0.02)
+        self.assertGreater(loose.sum(), 1.02 * tight.sum())       # the loose mask has the halo in it
+
+    def test_tight_mask_is_one_filled_piece(self):
+        t = C.tight_mask(self.piece)
+        n, _ = cv2.connectedComponents(t, connectivity=8)
+        self.assertEqual(n, 2)
+        self.assertEqual(int(T.fill_outer(t).sum()), int(t.sum()))
+
+    def test_outline_is_smooth_and_tight(self):
+        tr = C.make_sticker(self.piece, "Oats")
+        self.assertEqual(tr.problems, [])
+        self.assertGreaterEqual(tr.art_gap_mm, C.BORDER_MM - 0.4)
+        self.assertLess(tr.art_gap_mm, C.BORDER_MM + 0.6)             # tight: not 2 mm and more of halo
+        t = turning(tr.paths[0])
+        self.assertLess(t.max(), 25)                                  # no kinks on an oval (degrees per mm)
+        perim = len(t)                                                # mm
+        self.assertLess(t.sum() / 360, 1.15)                          # total turning: 1 turn plus 15 %
+
+    def test_smooth_closed_removes_noise_keeps_corners(self):
+        rng = np.random.default_rng(5)
+        s = np.linspace(0, 1, 400, endpoint=False)
+        t = 2 * np.pi * s
+        circle = np.stack([300 + 200 * np.cos(t), 300 + 200 * np.sin(t)], 1) + rng.normal(0, 1.5, (400, 2))
+        out = T.smooth_closed(circle)
+        self.assertGreater(turning(circle).sum(), 2 * turning(out).sum())
+        self.assertLess(np.abs(np.hypot(out[:, 0] - 300, out[:, 1] - 300) - 200).max(), 3)
+        sq = np.array([[100, 100], [500, 100], [500, 500], [100, 500]], float)
+        sqd = np.concatenate([np.linspace(sq[i], sq[(i + 1) % 4], 400, endpoint=False) for i in range(4)])
+        sqd += rng.normal(0, 0.8, sqd.shape)
+        out = T.smooth_closed(sqd)
+        for c in sq:                                                  # a real corner stays within 0.4 mm
+            self.assertLess(np.hypot(*(out - c).T).min() / MM, 0.4)
+
+    def test_leaf_style_clean_trace_keeps_a_hole(self):
+        im, _ = halo_sheet()
+        tr = T.trace_image(im, 2.5, 0.9, clean=True)
+        self.assertEqual(T.segments_cross(tr.paths), 0)
+        self.assertEqual(tr.n_outer, 1)
+
+
+class Twine(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.pieces = C.classify(C.split_sheet(synthetic_sheet()), tall_in=3.0, wide_in=3.0)
+        cls.labels = [p for p in cls.pieces if p.cls == "label"]
+
+    def check(self, p, scale=1.0):
+        tr = C.make_sticker(p, "Oats", scale, twine=True)
+        plan = C.plan_twine(p, scale)
+        self.assertEqual(tr.problems, [])
+        self.assertEqual(T.segments_cross(tr.paths), 0)
+        self.assertIsNotNone(tr.twine)
+        self.assertEqual(tr.n_outer, 1)
+        self.assertEqual(len(tr.paths), 2)                            # the cut line and the hole
+        W, H = C.final_size_px(p, scale)
+        r = C.TWINE_MM / 2 * MM
+        # the hole is 4 mm wide and inside the cut line, 2.5 mm from its edge
+        hole = tr.paths[-1]
+        self.assertAlmostEqual((hole[:, 0].max() - hole[:, 0].min()) / MM, C.TWINE_MM, delta=0.15)
+        cut = np.zeros((tr.height, tr.width), np.uint8)
+        cv2.fillPoly(cut, [tr.paths[0].astype(np.int32)], 1)
+        dt = cv2.distanceTransform(np.pad(cut, 1), cv2.DIST_L2, 5)[1:-1, 1:-1]
+        x, y, d = tr.twine
+        self.assertGreaterEqual((dt[int(round(y)), int(round(x))] - r) / MM, C.TWINE_CLEAR_MM - 0.3)
+        # away from the plate: the plate (shifted into the sticker's frame) is >= 2.5 mm from the hole
+        if p.plate:
+            ox, oy = tr.offset
+            pm = cv2.resize(p.plate.mask.astype(np.uint8), (W, H), interpolation=cv2.INTER_NEAREST)
+            dp = cv2.distanceTransform(1 - pm, cv2.DIST_L2, 5)
+            self.assertGreaterEqual((dp[int(round(plan["y"])), int(round(plan["x"]))] - r) / MM, C.TWINE_CLEAR_MM - 0.15)
+            a = np.array(C.render_piece(p, "Oats", scale, twine=plan)[0]).astype(int)
+            b = np.array(C.render_piece(p, "Oats", scale)[0]).astype(int)
+            self.assertFalse(((a != b).any(axis=2) & (pm > 0)).any())          # plate and name untouched
+        return tr, plan
+
+    def test_every_label_gets_a_valid_hole(self):
+        for p in self.labels:
+            tr, plan = self.check(p)
+            self.assertFalse(tr.ear and plan["ear"] is None)
+
+    def test_tall_label_hole_is_at_the_top_centre(self):
+        p = next(q for q in self.labels if q.tall)
+        plan = C.plan_twine(p)
+        W, H = C.final_size_px(p)
+        ys, xs = np.where(C.tight_mask(p) > 0)
+        self.assertLess(abs(plan["x"] - (xs.min() + xs.max()) / 2), 0.1 * W)
+        self.assertLess(plan["y"] - ys.min(), 0.3 * H)
+
+    def test_smaller_scale_keeps_the_hole_4_mm(self):
+        self.check(self.labels[0], 0.8)
+
+    def test_ear_when_the_shape_has_no_room(self):
+        # a round label whose plate fills it to a 1.5 mm frame: no room in the art, so an ear
+        im = Image.new("RGB", (500, 500), (252, 244, 232))
+        d = ImageDraw.Draw(im)
+        d.ellipse([60, 100, 440, 480], fill=GREEN)
+        d.ellipse([76, 116, 424, 464], fill=CREAM)
+        p = C.classify(C.split_sheet(im), tall_in=3.0, wide_in=3.0)[0]
+        self.assertIsNotNone(p.plate)
+        plan = C.plan_twine(p)
+        self.assertEqual(plan["ear"], C.EAR_MM)
+        plain = C.make_sticker(p, "Oats")
+        tr = C.make_sticker(p, "Oats", twine=True)
+        self.assertEqual(tr.problems, [])
+        self.assertTrue(tr.ear)
+        self.assertEqual(T.segments_cross(tr.paths), 0)
+        self.assertEqual(tr.n_outer, 1)                               # the ear is joined to the cut shape
+        self.assertGreater(tr.height, plain.height + 3 * MM)          # it sticks out at the top
+        x, y, d = tr.twine
+        self.assertLess(y, tr.paths[0][:, 1].min() + C.EAR_MM * MM)   # the hole is inside the ear
+        self.assertAlmostEqual(abs(x - tr.width / 2) / MM, 0, delta=1.0)
 
 
 @unittest.skipUnless(REAL.exists(), "the real collection sheet is not here")
@@ -227,10 +403,10 @@ class RealSheet(unittest.TestCase):
 
     def test_mixed_set_one_page_each_eleven_different_shapes(self):
         job = json.loads((self.folders["mixed"] / "job.json").read_text())
-        self.assertEqual(len(job["pages"]), 2)
+        self.assertEqual(len(job["pages"]), 4)
         self.assertTrue(all(p["stickers"] == 11 for p in job["pages"]))
         shapes = []
-        for pg in job["pages"]:
+        for pg in job["pages"][:2]:
             ids = [int(x.rsplit("shape ", 1)[1]) for x in pg["description"].split("; ")]
             self.assertEqual(len(set(ids)), 11)
             shapes.append(dict(zip([x.split(":")[0] for x in pg["description"].split("; ")], ids)))

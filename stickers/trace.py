@@ -39,6 +39,19 @@ TOP_HOLE_RING_MM = 2.0   # paper kept around that hole (the cut line is pushed o
 TOP_HOLE_ZONE = 0.25     # the hole's centre must be in this top fraction of the art's height
 TOP_HOLE_MIN_MM2 = 0.5   # smaller enclosed specks are not holes
 
+LAB_FACTOR = 0.5         # clean mode: the art starts at this fraction of the Otsu split (the rim is half-tone)
+BAND_MM = 2.5            # clean mode: Otsu looks at this wide band along the piece's edge (art edge vs halo)
+THR_MIN, THR_MAX = 12.0, 40.0   # clean mode: the Lab distance threshold is kept between these
+SPECK_MM2 = 0.3          # clean mode: specks of art smaller than this are dropped
+CLEAN_CLOSE_MM = 0.4     # clean mode: gaps this narrow in the art are closed
+CLEAN_ERODE_MM = 0.2     # clean mode: the art is eroded by this (the last of the halo)
+CLEAN_SIMPLIFY_MM = 0.12 # clean mode: Douglas-Peucker tolerance (the border grows by this much more)
+KEEP_FRAC = 0.03         # clean mode: components smaller than this fraction of the largest are dropped
+SMOOTH_SIGMA_MM = 1.2    # clean mode: gaussian sigma of the closed outline
+SAMPLE_MM = 1.0          # clean mode: the outline is resampled every this
+CORNER_DEG = 60.0        # clean mode: a turn sharper than this (over CORNER_SPAN_MM) is a real corner, kept
+CORNER_SPAN_MM = 1.5
+
 PAPER_KEYS = {"labels": "labels-2x-half-letter", "cardstock": "cardstock-65lb", "vinyl": "vinyl"}
 
 STEPS = {
@@ -66,6 +79,8 @@ class Traced(Sticker):
     scale: float = 1.0               # final px per source px
     border_px: float = 0.0
     top_hole: tuple = None           # (x, y, diameter_mm) in sticker px, when keep_holes_near_top found one
+    twine: tuple = None              # (x, y, diameter_mm) in sticker px: the twine hole (cut), if one was asked for
+    ear: bool = False                # the cut line was grown by an ear round the twine hole
 
 
 def _background(rgb):
@@ -107,6 +122,147 @@ def segments_cross(paths):
     return count
 
 
+# --- clean mode: a tight art mask and a smooth outline (for pictures with halos and feathered edges) ----
+
+def lab_distance(rgb, bg):
+    """Distance in CIE Lab of every pixel from the colour bg (RGB 0-255), float32."""
+    lab = cv2.cvtColor(np.asarray(rgb, np.uint8).astype(np.float32) / 255, cv2.COLOR_RGB2LAB)
+    bgl = cv2.cvtColor(np.array([[tuple(int(v) for v in bg)]], np.float32) / 255, cv2.COLOR_RGB2LAB)[0, 0]
+    return np.linalg.norm(lab - bgl, axis=2)
+
+
+def fill_outer(mask):
+    """mask with every enclosed hole filled."""
+    m = (np.asarray(mask) > 0).astype(np.uint8)
+    cs, _ = cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    out = np.zeros_like(m)
+    cv2.drawContours(out, cs, -1, 1, -1)
+    return out > 0
+
+
+def refine_art_mask(rgb, bg, loose, px_per_mm=MM, info=None):
+    """The strong part of the art inside `loose` (bool, a mask that still has the halo, feathered edge
+    and shadow of an AI picture): Lab distance from the paper colour bg, threshold = LAB_FACTOR x the
+    Otsu split of that distance along the loose edge band (clamped THR_MIN..THR_MAX), specks dropped,
+    gaps of CLEAN_CLOSE_MM closed, holes filled, small components dropped (all but those of at least
+    KEEP_FRAC of the largest), eroded CLEAN_ERODE_MM.  Never larger than `loose`.  info (a dict) gets
+    'threshold'."""
+    loose = np.asarray(loose) > 0
+    d = lab_distance(rgb, bg)
+    lm = loose.astype(np.uint8)
+    band_px = max(int(round(BAND_MM * px_per_mm)), 2)
+    band = loose & (cv2.erode(lm, disk(2 * band_px + 1)) == 0)
+    vals = d[band] if band.sum() > 50 else d[loose]
+    t, _ = cv2.threshold(np.clip(vals * 2, 0, 255).astype(np.uint8).reshape(-1, 1), 0, 255,
+                         cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    thr = float(np.clip(t / 2 * LAB_FACTOR, THR_MIN, THR_MAX))
+    if info is not None:
+        info["threshold"] = thr
+    m = ((d > thr) & loose).astype(np.uint8)
+    n, lab, st, _ = cv2.connectedComponentsWithStats(m, connectivity=8)
+    speck = [k for k in range(1, n) if st[k, cv2.CC_STAT_AREA] < SPECK_MM2 * px_per_mm ** 2]
+    if speck:
+        m[np.isin(lab, speck)] = 0
+    m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, disk(odd(CLEAN_CLOSE_MM * px_per_mm)))
+    m = fill_outer(m).astype(np.uint8)
+    n, lab, st, _ = cv2.connectedComponentsWithStats(m, connectivity=8)
+    if n > 1:
+        big = st[1:, cv2.CC_STAT_AREA].max()
+        keep = [k for k in range(1, n) if st[k, cv2.CC_STAT_AREA] >= KEEP_FRAC * big]
+        m = np.isin(lab, keep).astype(np.uint8)
+    m = cv2.erode(m, disk(odd(2 * CLEAN_ERODE_MM * px_per_mm)))
+    return (m > 0) & loose
+
+
+def _gauss_kernel(sigma):
+    r = max(int(np.ceil(3 * sigma)), 1)
+    k = np.exp(-0.5 * (np.arange(-r, r + 1) / max(sigma, 1e-6)) ** 2)
+    return k / k.sum(), r
+
+
+def _smooth_wrap(P, sigma):
+    """Gaussian smoothing of a closed polyline (N x 2), sigma in samples."""
+    if sigma <= 0 or len(P) < 4:
+        return P
+    k, r = _gauss_kernel(sigma)
+    if r > len(P) - 1:
+        r = len(P) - 1
+        k = np.exp(-0.5 * (np.arange(-r, r + 1) / sigma) ** 2)
+        k /= k.sum()
+    pad = np.concatenate([P[-r:], P, P[:r]])
+    return np.stack([np.convolve(pad[:, i], k, mode="valid") for i in (0, 1)], axis=1)
+
+
+def _resample_closed(P, step):
+    q = np.roll(P, -1, axis=0)
+    seg = np.hypot(*(q - P).T)
+    L = np.concatenate([[0], np.cumsum(seg)])
+    total = L[-1]
+    n = max(int(round(total / step)), 8)
+    t = np.linspace(0, total, n, endpoint=False)
+    Pc = np.concatenate([P, P[:1]])
+    return np.stack([np.interp(t, L, Pc[:, 0]), np.interp(t, L, Pc[:, 1])], axis=1)
+
+
+def smooth_closed(points, sigma_mm=SMOOTH_SIGMA_MM, step_mm=SAMPLE_MM, corner_deg=CORNER_DEG,
+                  span_mm=CORNER_SPAN_MM, px_per_mm=MM):
+    """A closed outline (N x 2, px) resampled every step_mm and smoothed with a gaussian of sigma_mm,
+    except at real corners: a vertex where the outline turns by more than corner_deg over span_mm stays
+    where it is, and each stretch between corners is smoothed on its own with its ends fixed."""
+    P = np.asarray(points, float)
+    if len(P) < 8:
+        return P
+    P = _smooth_wrap(_resample_closed(P, 1.0), 0.3 * px_per_mm)   # staircase noise, before resampling
+    fine = 0.25                                             # corners are found on a fine resampling (mm)
+    S = _resample_closed(P, fine * px_per_mm)
+    n = len(S)
+    span = max(int(round(span_mm / fine)), 1)
+    sigma = sigma_mm / step_mm
+    D = _smooth_wrap(S, 0.5 / fine)                         # only for finding corners
+    a = D - np.roll(D, span, axis=0)
+    b = np.roll(D, -span, axis=0) - D
+    turn = np.degrees(np.abs(np.arctan2(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0], (a * b).sum(axis=1))))
+    corners = [i for i in range(n) if turn[i] > corner_deg
+               and turn[i] >= max(turn[(i + j) % n] for j in range(-span, span + 1))]
+    corners = [i for k, i in enumerate(corners) if k == 0 or i - corners[k - 1] > span]   # one per peak
+    if not corners:
+        return _smooth_wrap(_resample_closed(S, step_mm * px_per_mm), sigma)
+    out = []
+    for ci, c0 in enumerate(corners):
+        c1 = corners[(ci + 1) % len(corners)]
+        idx = [(c0 + j) % n for j in range((c1 - c0) % n + 1 if len(corners) > 1 else n + 1)]
+        seg = S[idx]
+        L = np.concatenate([[0], np.cumsum(np.hypot(*np.diff(seg, axis=0).T))])
+        m = max(int(round(L[-1] / (step_mm * px_per_mm))), 2)
+        t = np.linspace(0, L[-1], m + 1)
+        seg = np.stack([np.interp(t, L, seg[:, 0]), np.interp(t, L, seg[:, 1])], axis=1)
+        r = min(int(np.ceil(3 * sigma)), len(seg) - 1)
+        left = 2 * seg[0] - seg[1:r + 1][::-1]
+        right = 2 * seg[-1] - seg[-r - 1:-1][::-1]
+        pad = np.concatenate([left, seg, right])
+        k = np.exp(-0.5 * (np.arange(-r, r + 1) / max(sigma, 1e-6)) ** 2)
+        k /= k.sum()
+        sm = np.stack([np.convolve(pad[:, i], k, mode="valid") for i in (0, 1)], axis=1)
+        out.append(sm[:-1])
+    return np.concatenate(out)
+
+
+def smooth_mask(mask, sigma_mm=SMOOTH_SIGMA_MM, px_per_mm=MM):
+    """mask (0/1) with every outline (and hole) smoothed by smooth_closed."""
+    m = (np.asarray(mask) > 0).astype(np.uint8)
+    cs, hier = cv2.findContours(m, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_NONE)
+    out = np.zeros_like(m)
+    if not cs:
+        return out
+    for outer in (True, False):
+        for i, c in enumerate(cs):
+            if (hier[0][i][3] == -1) != outer or len(c) < 8:
+                continue
+            q = smooth_closed(c[:, 0, :].astype(float), sigma_mm, px_per_mm=px_per_mm)
+            cv2.fillPoly(out, [np.round(q).astype(np.int32)], 1 if outer else 0)
+    return out
+
+
 def _simplify(c, eps):
     return cv2.approxPolyDP(c, eps, True)[:, 0, :]
 
@@ -115,7 +271,7 @@ def trace_image(src, width_in=WIDTH_IN, border_mm=BORDER_MM, label="", bg_tol=BG
                 close_mm=CLOSE_MM, smooth_mm=SMOOTH_MM, simplify_mm=SIMPLIFY_MM,
                 hole_min_mm=HOLE_MIN_MM, hole_min_mm2=HOLE_MIN_MM2, keep_holes_near_top=False,
                 top_hole_min_mm=TOP_HOLE_MIN_MM, top_hole_mm=TOP_HOLE_MM, top_hole_ring_mm=TOP_HOLE_RING_MM,
-                art_mask=None):
+                art_mask=None, clean=False, smooth_sigma_mm=SMOOTH_SIGMA_MM, twine=None, ear=None):
     """src: a path or a PIL image.  Returns a Traced sticker, width_in wide before the border is added
     (the picture's width), with the outline (paths, px at 300 dpi) around the art.
 
@@ -125,7 +281,15 @@ def trace_image(src, width_in=WIDTH_IN, border_mm=BORDER_MM, label="", bg_tol=BG
     top_hole_ring_mm of paper round it.  Traced.top_hole = (x, y, diameter_mm) in sticker px.
 
     art_mask: optional array of the picture's size, non-zero where the art is (islands filled): used
-    instead of the colour test, for pictures whose blank plates are the background colour."""
+    instead of the colour test, for pictures whose blank plates are the background colour.
+
+    clean: for AI pictures (feathered edges, a halo, noise).  Without art_mask the art is the strong part
+    of the non-background (refine_art_mask: Lab distance, Otsu threshold, ...); with art_mask the caller
+    has done that.  Either way the art's outline is smoothed (smooth_mask, real corners kept) before the
+    border is added, the border grows by a disk (round join).
+
+    twine: (x, y, diameter_mm) in the picture's px (the art_mask frame): a hole cut there (a circle, 48 points).
+    ear: (x, y, diameter_mm) likewise: the cut shape is united with that disk (a round tab for the hole)."""
     im = Image.open(src) if not isinstance(src, Image.Image) else src
     if not label and not isinstance(src, Image.Image):
         label = Path(str(src)).stem
@@ -141,6 +305,8 @@ def trace_image(src, width_in=WIDTH_IN, border_mm=BORDER_MM, label="", bg_tol=BG
     H = max(int(round(rgb0.height * scale)), 8)
     rgb0 = rgb0.resize((W, H), Image.LANCZOS)
 
+    if clean:
+        simplify_mm = min(simplify_mm, CLEAN_SIMPLIFY_MM)    # a smooth line is not faceted by the simplifier
     eps = simplify_mm * MM
     grow = border_mm * MM + eps
     pad = int(grow + odd(close_mm * MM) + 6 * smooth_mm * MM + 12)
@@ -172,7 +338,13 @@ def trace_image(src, width_in=WIDTH_IN, border_mm=BORDER_MM, label="", bg_tol=BG
         for k in range(1, nh):
             if st[k, cv2.CC_STAT_AREA] >= hole_min_mm2 * MM * MM:
                 holes |= hl == k
-    art = (nonbg & ~holes).astype(np.uint8)
+    if clean and art_mask is None:
+        refined = refine_art_mask(rgb, bgc, nonbg)
+        art = (refined & ~holes).astype(np.uint8)
+        if not art.any():
+            raise ValueError(f"{label}: no artwork found (is the picture all background?)")
+    else:
+        art = (nonbg & ~holes).astype(np.uint8)
 
     # a small hole near the top (stem hole): found here, cut as a circle later
     top = None
@@ -207,11 +379,24 @@ def trace_image(src, width_in=WIDTH_IN, border_mm=BORDER_MM, label="", bg_tol=BG
 
     # smooth: close, round the staircase, never smaller than the art itself; then the border
     m = cv2.morphologyEx(art, cv2.MORPH_CLOSE, disk(odd(close_mm * MM)))
-    if smooth_mm > 0:
+    if clean:
+        m = smooth_mask(m, smooth_sigma_mm)
+    elif smooth_mm > 0:
         m = ((cv2.GaussianBlur(m * 255, (0, 0), smooth_mm * MM) > 127)).astype(np.uint8)
     m = m | art
     m = cv2.dilate(m, disk(odd(2 * grow)))
     m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, disk(odd(close_mm * MM)))
+    twine_pad = None
+    if ear is not None:
+        cv2.circle(m, (int(round(ear[0] * scale)) + pad, int(round(ear[1] * scale)) + pad),
+                   int(round(ear[2] / 2 * MM)), 1, -1)
+        m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, disk(odd(close_mm * MM)))    # round the neck's inner corners
+    if twine is not None:
+        t = np.linspace(0, 2 * np.pi, 48, endpoint=False)
+        tx, ty = twine[0] * scale + pad, twine[1] * scale + pad
+        twine_pad = (tx, ty, twine[2])
+        twine_poly = np.round(np.stack([tx + twine[2] / 2 * MM * np.cos(t), ty + twine[2] / 2 * MM * np.sin(t)], 1)
+                              ).astype(np.int64)
     hole_poly = None
     if top:
         r_ring = int(round((top[2] / 2 + top_hole_ring_mm + simplify_mm) * MM))
@@ -234,6 +419,8 @@ def trace_image(src, width_in=WIDTH_IN, border_mm=BORDER_MM, label="", bg_tol=BG
         h = [p for p in h if len(p) >= 3]
         if hole_poly is not None:
             h.append(hole_poly)
+        if twine_pad is not None:
+            h.append(twine_poly)
         paths = o + h
         if segments_cross(paths) == 0:
             break
@@ -260,6 +447,8 @@ def trace_image(src, width_in=WIDTH_IN, border_mm=BORDER_MM, label="", bg_tol=BG
     return Traced(Image.fromarray(rgba, "RGBA"), sticker_paths, label=label, style="trace",
                   warnings=warnings, n_outer=len(o), art=art_crop,
                   top_hole=None if top is None else (top[0] - x0, top[1] - y0, top[2]),
+                  twine=None if twine_pad is None else (twine_pad[0] - x0, twine_pad[1] - y0, twine_pad[2]),
+                  ear=ear is not None,
                   offset=(int(x0 - pad), int(y0 - pad)), scale=scale, border_px=border_mm * MM)
 
 
