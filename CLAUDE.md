@@ -104,6 +104,12 @@ optical eye, no contour-cut support) from Linux.
   `thin-features.png`, `warnings` in job.json. `docs/paper-letters.md`, tests
   `tests/test_crafts_letters.py` and `tests/test_crafts_fontletters.py` (neutral word "Hay"),
   pictures `scripts/letters-font-pictures.py [WORD] [OUT]` and `scripts/letters-contact-sheet.py`.
+- `crafts/pattern.py`: `vevor-crafts letters TEXT --pattern IMAGE [--pattern-scale 3]`: the picture printed on the
+  faces (back = mirror) and the wall strips (continuing over the front edge) in one word-wide coordinate system,
+  mirrored tiles, halo on labels and white underlay on folds; glue tabs and ribs plain; cut files unchanged
+  (byte-identical). `demo_pattern()` is the drawn stand-in for tests and docs pictures (never commit a
+  user's picture). `docs/paper-letters.md`, tests `tests/test_crafts_pattern.py`, pictures
+  `scripts/letters-pattern-pictures.py`.
 - Cutter facts used by pnc: usblp (`/dev/usb/lp*`) gives EIO, so raw libusb
   is used (interface 0, bulk OUT 0x02). There's no position readback, and the
   position survives reconnects. Machine +X is paper feed (down the page) and

@@ -35,6 +35,11 @@ def letters_main(argv):
                     help="thinnest paper part at the final size, mm (default 7)")
     ap.add_argument("--thin", choices=["thicken", "trim", "none"], default="thicken",
                     help="what to do with parts thinner than --min-feature (default thicken; none only warns)")
+    ap.add_argument("--pattern", metavar="IMAGE",
+                    help="a picture printed on the outside (faces and wall strips): tiled over the whole word as one "
+                         "sheet with mirrored tiles, so the letters need no painting; the cut files do not change")
+    ap.add_argument("--pattern-scale", type=float, default=3.0, metavar="IN",
+                    help="inches across one picture (default 3); under 150 dpi effective there is a warning")
     ap.add_argument("--name", help="project name (default '3D paper letters: ...')")
     ap.add_argument("--slug", help="job folder name after the date (default paper-letters-<letters>)")
     ap.add_argument("--out", help="jobs folder (default $VEVOR_JOBS_DIR or ~/Stickers/jobs)")
@@ -51,8 +56,9 @@ def letters_main(argv):
     try:
         folder, made = letters.build_project(a.text, out_dir=a.out, date=a.date, height=a.height, depth=a.depth,
                                              ribs=a.ribs, name=a.name, template_dir=a.template_dir, font=a.font,
-                                             min_feature=a.min_feature, thin=a.thin, slug=a.slug)
-    except (ValueError, letters.LayoutError, fontglyphs.GlyphError) as e:
+                                             min_feature=a.min_feature, thin=a.thin, slug=a.slug,
+                                             pattern=a.pattern, pattern_scale=a.pattern_scale)
+    except (ValueError, letters.LayoutError, fontglyphs.GlyphError) as e:   # PatternError is a ValueError
         print(f"vevor-crafts letters: {e}", file=sys.stderr)
         return 2
     word = letters.build_project.word
@@ -62,7 +68,7 @@ def letters_main(argv):
         segs = sum(len(L.wall) for L in g.parts)
         ribs = sum(len(L.rib_pieces) for L in g.parts)
         print(f"{g.ch}: {g.height:.1f} x {g.width:.1f} in, {segs} wall segments, {ribs} ribs")
-    warns = word.warnings()
+    warns = word.warnings() + letters.build_project.pattern_warnings
     if warns:
         print(f"{len(warns)} warnings:")
         for w in warns:

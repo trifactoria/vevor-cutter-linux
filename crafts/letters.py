@@ -14,6 +14,7 @@ import json
 import math
 import re
 import datetime as _dt
+import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -24,6 +25,7 @@ from PIL import Image, ImageDraw
 from . import fontglyphs as fg
 from . import instructions as ins
 from . import letterparts as lp
+from . import pattern as pat
 from . import thinfeat
 from .common import (CUT_MAX_Y_IN, DPI, MARK_CLEAR_IN, MARKS_IN, PAGE_IN, CutSheet, draw_crosshairs,
                      font, jobs_dir, new_page, preview, save_pdf)
@@ -271,14 +273,19 @@ def _P(pt, dpi=DPI):
     return (pt[0] * dpi, pt[1] * dpi)
 
 
-def put_text(img, xy_in, text, size_in, angle, colour, dpi=DPI, kind="bold"):
-    """Text centred at xy_in (page inches), rotated `angle` degrees counter-clockwise."""
+def put_text(img, xy_in, text, size_in, angle, colour, dpi=DPI, kind="bold", halo=False):
+    """Text centred at xy_in (page inches), rotated `angle` degrees counter-clockwise.  halo: a thin
+    cream outline behind the letters, for text printed on a pattern."""
     px = max(8, int(round(size_in * dpi)))
     f = font(kind, px)
-    w = int(f.getlength(text)) + 8
-    h = int(px * 1.4) + 4
+    stroke = max(2, int(round(px * 0.1))) if halo else 0
+    w = int(f.getlength(text)) + 8 + 2 * stroke
+    h = int(px * 1.4) + 4 + 2 * stroke
     layer = Image.new("RGBA", (w, h), (255, 255, 255, 0))
-    ImageDraw.Draw(layer).text((w / 2, h / 2), text, font=f, fill=tuple(colour) + (255,), anchor="mm")
+    if halo:
+        colour = tuple(int(c * 0.55) for c in colour)          # darker too: grey is faint on a pattern
+    ImageDraw.Draw(layer).text((w / 2, h / 2), text, font=f, fill=tuple(colour) + (255,), anchor="mm",
+                               stroke_width=stroke, stroke_fill=pat.CREAM + (255,))
     if angle:
         layer = layer.rotate(angle, expand=True, resample=Image.BICUBIC)
     img.paste(layer, (int(xy_in[0] * dpi - layer.width / 2), int(xy_in[1] * dpi - layer.height / 2)), layer)
@@ -296,11 +303,15 @@ def _dashed(d, a, b, fill, width, on, off):
         t = t1 + off
 
 
-def render_sheet(sheet, footer, extra=None, dpi=DPI):
-    """The print page (green folds, grey glue shading, labels, marks) and the CutSheet."""
+def render_sheet(sheet, footer, extra=None, dpi=DPI, pattern=None, owners=None):
+    """The print page (green folds, grey glue shading, labels, marks) and the CutSheet.
+    pattern (a pattern.Pattern) paints the faces and the walls first; owners maps id(piece) to
+    (Letter, pen_x) so each piece finds its place in the word.  The cut paths do not depend on it."""
     page = new_page(dpi=dpi)
     d = ImageDraw.Draw(page)
     cs = CutSheet()
+    if pattern is not None:
+        pat.paint_sheet(page, sheet.placed, owners or {}, pattern, dpi)
     tab_mask = Image.new("L", page.size, 0)
     md = ImageDraw.Draw(tab_mask)
     for pl in sheet.placed:
@@ -317,6 +328,8 @@ def render_sheet(sheet, footer, extra=None, dpi=DPI):
         for pts, kind in pl.piece.folds:
             P = [pl.xf(p) for p in pts]
             Q = [_P(p, dpi) for p in P]
+            if pattern is not None:                  # a white underlay: the green line shows on the pattern
+                d.line(Q, fill=(255, 255, 255), width=11)
             if kind == "mountain":
                 for a, b in zip(Q, Q[1:]):
                     _dashed(d, a, b, GREEN, 4, 16, 9)
@@ -330,7 +343,7 @@ def render_sheet(sheet, footer, extra=None, dpi=DPI):
             cs.cut(c, True, pid if k == 0 else f"{pid}-hole{k}")
         for x, y, text, size, ang, col in pl.piece.labels:
             q = pl.xf((x, y))
-            put_text(page, q, text, size, ang + pl.extra_angle(), col, dpi)
+            put_text(page, q, text, size, ang + pl.extra_angle(), col, dpi, halo=pattern is not None)
     if extra:
         extra(page)
     put_text(page, (PAGE_IN[0] / 2, 10.66), footer, 0.11, 0, (110, 110, 110), dpi, kind="sans")
@@ -344,10 +357,44 @@ SHADE = {"front": (250, 247, 238), "back": (222, 222, 222), "wall": (203, 190, 1
          "rib": (190, 150, 105), "line": (55, 55, 55)}
 
 
-def oblique_view(letter, width_px=420, mode="assembled", tilt=(0.75, 0.75), ppi=None):
+def _paint_wall_quad(img, pattern, a, b, n, D, S, vz, shade, org, ppi):
+    """The pattern on one wall quad of the cabinet view.  a, b: ring points (letter space), n: unit
+    outward normal, S: letter space -> pixels, vz: pixel step for the whole depth, shade: brightness,
+    org: letter space -> word space offset."""
+    sa, sb = S(*a), S(*b)
+    pts = [sa, sb, (sb[0] + vz[0], sb[1] + vz[1]), (sa[0] + vz[0], sa[1] + vz[1])]
+    x0, x1 = int(math.floor(min(p[0] for p in pts))), int(math.ceil(max(p[0] for p in pts)))
+    y0, y1 = int(math.floor(min(p[1] for p in pts))), int(math.ceil(max(p[1] for p in pts)))
+    x0, y0 = max(x0, 0), max(y0, 0)
+    x1, y1 = min(x1 + 1, img.width), min(y1 + 1, img.height)
+    if x1 <= x0 or y1 <= y0:
+        return
+    eb = (sb[0] - sa[0], sb[1] - sa[1])
+    det = eb[0] * vz[1] - eb[1] * vz[0]
+    if abs(det) < 1e-9:
+        return
+    gx, gy = np.meshgrid(np.arange(x0, x1) + 0.5 - sa[0], np.arange(y0, y1) + 0.5 - sa[1])
+    t = (gx * vz[1] - gy * vz[0]) / det
+    z = (eb[0] * gy - eb[1] * gx) / det
+    inside = (t >= -0.02) & (t <= 1.02) & (z >= -0.02) & (z <= 1.02)
+    if not inside.any():
+        return
+    t, z = np.clip(t, 0, 1), np.clip(z, 0, 1)
+    X = org[0] + a[0] + (b[0] - a[0]) * t + n[0] * D * z
+    Y = org[1] + a[1] + (b[1] - a[1]) * t + n[1] * D * z
+    col = pattern.sample(X, Y, ppi).astype(np.float32) * shade
+    cur = np.asarray(img.crop((x0, y0, x1, y1))).copy()
+    cur[inside] = np.clip(col[inside], 0, 255).astype(np.uint8)
+    img.paste(Image.fromarray(cur), (x0, y0))
+
+
+def oblique_view(letter, width_px=420, mode="assembled", tilt=(0.75, 0.75), ppi=None, pattern=None,
+                 origin=(0.0, 0.0)):
     """Cabinet-projection picture of the letter: back shifted up and to the right.
     mode: assembled | wall (wall ring standing on the front, no back) | ribs (front shown as an outline).
-    ppi fixes the scale (pixels per inch) instead of the width."""
+    ppi fixes the scale (pixels per inch) instead of the width.  pattern (pattern.Pattern) is drawn on
+    the front face and the wall; origin is where the letter's corner sits in word inches (pen x plus
+    the part's origin, baseline offset), so neighbouring letters share one pattern plane."""
     o = letter.outline
     D = letter.depth
     dx, dy = D * tilt[0], D * tilt[1]
@@ -380,6 +427,12 @@ def oblique_view(letter, width_px=420, mode="assembled", tilt=(0.75, 0.75), ppi=
                 continue
             col = SHADE["wall"] if facing > 0.5 else SHADE["wall2"]
             d.polygon([S(*a), S(*b), S(b[0], b[1], 1), S(a[0], a[1], 1)], fill=col)
+            if pattern is not None:
+                zs = S(a[0], a[1], 1)
+                sa_ = S(*a)
+                _paint_wall_quad(img, pattern, a, b, (nx / ln_, ny / ln_),
+                                 D, S, (zs[0] - sa_[0], zs[1] - sa_[1]), 0.8 if facing > 0.5 else 0.62,
+                                 origin, k)
     if mode == "ribs":
         for rp in letter.rib_pieces:
             r = rp.meta["rib"]
@@ -397,7 +450,13 @@ def oblique_view(letter, width_px=420, mode="assembled", tilt=(0.75, 0.75), ppi=
         md.polygon([S(x, y) for x, y in o.outer.pts], fill=255)
         for r in o.rings[1:]:
             md.polygon([S(x, y) for x, y in r.pts], fill=0)
-        img.paste(Image.new("RGB", img.size, SHADE["front"]), (0, 0), mask)
+        if pattern is not None:
+            gx = (np.arange(img.width) + 0.5 - 6) / k
+            gy = o.height + dy - (np.arange(img.height) + 0.5 - 6) / k
+            XX, YY = np.meshgrid(gx, gy)
+            img.paste(Image.fromarray(pattern.sample(origin[0] + XX, origin[1] + YY, k)), (0, 0), mask)
+        else:
+            img.paste(Image.new("RGB", img.size, SHADE["front"]), (0, 0), mask)
         for r in o.rings:
             P = [S(x, y) for x, y in r.pts]
             d.line(P + P[:1], fill=SHADE["line"], width=ln)
@@ -466,9 +525,11 @@ def layout_glyph(parts, split=True):
     return out
 
 
-def glyph_pages(glyph, depth, dpi=DPI, split=True):
-    """[(page id, title, description, print image, CutSheet, sheet, kind)] for one glyph."""
+def glyph_pages(glyph, depth, dpi=DPI, split=True, pattern=None):
+    """[(page id, title, description, print image, CutSheet, sheet, kind)] for one glyph.
+    pattern: a pattern.Pattern printed on the faces and walls (word coordinates: glyph.pen_x)."""
     sheets = layout_glyph(glyph.parts, split)
+    owners = {id(p): (L, glyph.pen_x) for L in glyph.parts for p in L.pieces}
     n = len(sheets)
     out = []
     first = glyph.parts[0]
@@ -488,7 +549,7 @@ def glyph_pages(glyph, depth, dpi=DPI, split=True):
                 page.paste(im, (int(1.05 * dpi), int(10.0 * dpi)))
                 put_text(page, (1.05 + im.width / dpi + 1.9, 10.28), "Glue order: wall to the front, ribs, back last.",
                          0.1, 0, (110, 110, 110), dpi, kind="sans")
-        page, cs = render_sheet(sh, footer, extra)
+        page, cs = render_sheet(sh, footer, extra, dpi, pattern=pattern, owners=owners)
         title = f"{glyph.ch}: sheet {i} of {n} ({sheet_contents(sh)})"
         desc = f"{', '.join(p.piece.id for p in sh.placed)}"
         out.append((f"{glyph.page_tag}-sheet-{i}", title, desc, page, cs, sh, kind))
@@ -508,6 +569,15 @@ PAGE_STEPS = [
     "Score every green line with an empty ballpoint pen against a ruler. Dashed = mountain (fold away from you), "
     "solid = valley.",
     "Fold the tabs back and the wall at every green crease, then glue with PVA (see the instructions).",
+]
+
+JOB_STEPS_PATTERN = [
+    "Pick a letter, then a sheet. Each letter has a few sheets: front and back (80 lb), the wall strips and "
+    "ribs (100 lb cover). The faces and the outside of the wall strips carry the pattern.",
+    "Print each sheet at 100 %, register the marks, cut.",
+    "Score and fold the green lines, then glue: wall to the front face, ribs inside, the back last. Keep the "
+    "wall strips in order around the letter: the pattern runs on from one to the next.",
+    "Seal the outside with thinned PVA if you like. No painting needed.",
 ]
 
 JOB_STEPS = [
@@ -733,7 +803,7 @@ class _TooWide(Exception):
 
 # ------------------------------------------------------------------ word pictures
 
-def word_preview(word, ppi=60, show_font=True):
+def word_preview(word, ppi=60, show_font=True, pattern=None):
     """The assembled word on one line, at true relative size, with the baseline (kerning ignored)."""
     m = 0.6
     x1 = max(px + g.bounds()[2] for g, px in word.sequence if g) + m
@@ -759,7 +829,11 @@ def word_preview(word, ppi=60, show_font=True):
             md.polygon([P(px + ox + x, oy + y) for x, y in o.outer.pts], fill=255)
             for r in o.rings[1:]:
                 md.polygon([P(px + ox + x, oy + y) for x, y in r.pts], fill=0)
-        img.paste(Image.new("RGB", img.size, SHADE["front"]), (0, 0), mask)
+        if pattern is not None:
+            XX, YY = np.meshgrid(x0 + (np.arange(W) + 0.5) / ppi, top - (np.arange(H) + 0.5) / ppi)
+            img.paste(Image.fromarray(pattern.sample(XX, YY, ppi)), (0, 0), mask)
+        else:
+            img.paste(Image.new("RGB", img.size, SHADE["front"]), (0, 0), mask)
         for L in g.parts:
             ox, oy = L.outline.origin
             for r in L.outline.rings:
@@ -776,24 +850,24 @@ def word_preview(word, ppi=60, show_font=True):
     return img
 
 
-def word_oblique(word, ppi=40, mode="assembled"):
+def word_oblique(word, ppi=40, mode="assembled", pattern=None):
     """Cabinet view of every letter of the word, in order, on the baseline."""
     tilt = 0.75
     D = word.depth
     m = 0.4
     shift = D * tilt + 0.15                       # each letter moves right by its depth offset: no overlap
-    seq = [(g, px + k * shift) for k, (g, px) in enumerate(word.sequence)]
-    x0 = min(px + g.bounds()[0] for g, px in seq if g) - m
-    x1 = max(px + g.bounds()[2] for g, px in seq if g) + D * tilt + m
+    seq = [(g, px + k * shift, px) for k, (g, px) in enumerate(word.sequence)]
+    x0 = min(px + g.bounds()[0] for g, px, _ in seq if g) - m
+    x1 = max(px + g.bounds()[2] for g, px, _ in seq if g) + D * tilt + m
     top = max(g.bounds()[3] for g in word.glyphs) + D * tilt + m
     bot = min(g.bounds()[1] for g in word.glyphs) - m
     img = Image.new("RGB", (int((x1 - x0) * ppi), int((top - bot) * ppi)), "white")
-    for g, px in seq:
+    for g, px, px0 in seq:
         if g is None:
             continue
         for L in g.parts:
-            v = oblique_view(L, mode=mode, ppi=ppi)
             ox, oy = L.outline.origin
+            v = oblique_view(L, mode=mode, ppi=ppi, pattern=pattern, origin=(px0 + ox, oy))
             X = (px + ox - x0) * ppi - 6
             Y = (top - (oy + L.outline.height + D * tilt)) * ppi - 6
             mask = Image.eval(v.convert("L"), lambda a: 255 if a < 250 else 0)
@@ -838,7 +912,7 @@ def thin_picture(word, ppi=40):
     return out
 
 
-def instructions_page(letters):
+def instructions_page(letters, pattern=False):
     S = ins.Sheet("3D paper letters",
                   "Big letters from cardstock: a front and a back face joined by a wall strip, with ribs inside. "
                   "About one sheet tall, " + f"{letters[0].depth:g} in deep.")
@@ -859,11 +933,18 @@ def instructions_page(letters):
            "there and its long tabs to the face, then fit the next one.")
     S.step("**Back last.** Run glue on the wall's back tabs and set the back face on top, printed side up, edges "
            "matching. Press flat under books for an hour.")
-    S.step("**Make it strong and paint it.** Brush a coat of PVA glue thinned 1:1 with water over the outside. "
-           "For a hard shell, cover it in papier-mache: thin newspaper strips (about 1 in) dipped in wheat or "
-           "flour paste or PVA thinned with 1 part water, two layers, smoothing the edges. Dry 24 hours, sand "
-           "lightly, prime with gesso or white acrylic, then paint. Glue it to a board, or add a loop of string "
-           "at the top (a ribbon through the wall before the back goes on).")
+    if pattern:
+        S.step("**The pattern is printed.** Keep the wall strips in their order around the letter: the pattern "
+               "carries on from the front face over the edge and from one strip to the next. Brush a coat of PVA "
+               "glue thinned 1:1 with water over the outside to seal and stiffen it (test it on a scrap first: "
+               "some inks run). No painting needed. Add a loop of string at the top (a ribbon through the wall "
+               "before the back goes on), or glue the letter to a board.")
+    else:
+        S.step("**Make it strong and paint it.** Brush a coat of PVA glue thinned 1:1 with water over the outside. "
+        "For a hard shell, cover it in papier-mache: thin newspaper strips (about 1 in) dipped in wheat or "
+        "flour paste or PVA thinned with 1 part water, two layers, smoothing the edges. Dry 24 hours, sand "
+        "lightly, prime with gesso or white acrylic, then paint. Glue it to a board, or add a loop of string "
+        "at the top (a ribbon through the wall before the back goes on).")
     S.note("Nothing here talks to the cutter by itself: vevor-pnc cuts the sheets.")
     return S.done()
 
@@ -890,16 +971,20 @@ def word_page(word, table):
 
 def build_project(text, out_dir=None, date=None, height=8.5, depth=DEFAULT_DEPTH, ribs=3, name=None, dpi=DPI,
                   paper=None, template_dir=None, log=None, font=None, min_feature=DEFAULT_MIN_FEATURE_MM,
-                  thin="thicken", slug=None):
+                  thin="thicken", slug=None, pattern=None, pattern_scale=pat.DEFAULT_SCALE_IN):
     """Write one project folder with a page group per distinct glyph.  Returns (folder, letters)
     where letters lists every part's Letter; the Word is folder-independent and on `build_project.word`.
     paper=None puts faces on 80 lb and walls and ribs on 100 lb sheets; a paper name puts everything
-    on that paper (pieces mixed)."""
+    on that paper (pieces mixed).
+    pattern: an image file printed on the outside (faces and walls), tiled over the whole word as one
+    sheet, mirrored tiles, pattern_scale inches per picture.  The cut files do not change."""
     if slug and not re.fullmatch(r"[a-z0-9][a-z0-9-]*", slug):
         raise ValueError("--slug: lower-case letters, digits and dashes")
+    pt = pat.Pattern(pattern, pattern_scale) if pattern is not None else None
     word = Word(text, font=font, height=height, depth=depth, ribs=ribs, min_feature_mm=min_feature, thin=thin,
                 log=log)
     build_project.word = word
+    build_project.pattern_warnings = list(pt.warnings) if pt is not None else []
     date = date or _dt.date.today().isoformat()
     if not slug:
         slug = "paper-letters-" + "".join(c.lower() if c.isascii() and c.isalnum() else "" for c in word.chars)
@@ -909,7 +994,7 @@ def build_project(text, out_dir=None, date=None, height=8.5, depth=DEFAULT_DEPTH
     table = {}
     for g in word.glyphs:
         split = paper is None
-        made = glyph_pages(g, depth, dpi, split=split)
+        made = glyph_pages(g, depth, dpi, split=split, pattern=pt)
         table[g.ch] = {"faces": sum(1 for t in made if t[6] == "faces"),
                        "structure": sum(1 for t in made if t[6] == "structure"), "total": len(made)}
         for pid, title, desc, page, cs, sh, kind in made:
@@ -928,13 +1013,20 @@ def build_project(text, out_dir=None, date=None, height=8.5, depth=DEFAULT_DEPTH
             if template_dir:
                 export_template(None, pid, page, cs, template_dir)
     folder.mkdir(parents=True, exist_ok=True)
-    word_preview(word).save(folder / "word-preview.png", optimize=True)
-    word_oblique(word).save(folder / "word-assembled.png", optimize=True)
+    word_preview(word, pattern=pt).save(folder / "word-preview.png", optimize=True)
+    word_oblique(word, pattern=pt).save(folder / "word-assembled.png", optimize=True)
+    if pt is not None:
+        pat_file = "pattern" + (Path(pt.path).suffix.lower() if pt.path and Path(pt.path).suffix else ".png")
+        if pt.path:
+            shutil.copyfile(pt.path, folder / pat_file)
+        else:
+            pt.image.save(folder / pat_file)
     thin_picture(word).save(folder / "thin-features.png", optimize=True)
-    save_pdf(folder / "instructions.pdf", [instructions_page(letters_), word_page(word, table)], dpi=ins.IDPI)
+    save_pdf(folder / "instructions.pdf", [instructions_page(letters_, pattern=pt is not None), word_page(word, table)],
+             dpi=ins.IDPI)
     chars = word.chars
     sizes = ", ".join(f"{g.ch} {g.height:.1f} x {g.width:.1f} in" for g in word.glyphs)
-    warns = word.warnings()
+    warns = word.warnings() + (pt.warnings if pt is not None else [])
     job = {"name": name or PROJECT_NAME + (": " + ", ".join(chars) if len(chars) <= 8 else ""),
            "created": _dt.datetime.now().isoformat(timespec="seconds"), "page": "letter", "labels": "none",
            "kind": "craft", "paper": paper or FACE_PAPER, "marks_in": [list(m) for m in MARKS_IN],
@@ -948,7 +1040,11 @@ def build_project(text, out_dir=None, date=None, height=8.5, depth=DEFAULT_DEPTH
            "font": word.source.name, "height_in": round(word.height, 3), "depth_in": depth, "scale": word.scale,
            "min_feature_mm": min_feature, "thin": thin, "warnings": warns, "sheets": table,
            "word_preview": "word-preview.png",
-           "steps": JOB_STEPS, "pages": pages}
+           "steps": JOB_STEPS if pt is None else JOB_STEPS_PATTERN, "pages": pages}
+    if pt is not None:
+        job["pattern"] = {"file": pat_file, "scale_in": pt.scale_in, "effective_dpi": round(pt.native_dpi)}
+        job["notes"] += (f" Pattern {pat_file}, {pt.scale_in:g} in per picture, printed on the faces and wall "
+                         "strips (the cut lines are the same as without it).")
     (folder / "job.json").write_text(json.dumps(job, indent=2) + "\n")
     return folder, letters_
 
