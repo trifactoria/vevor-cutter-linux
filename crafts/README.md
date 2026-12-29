@@ -11,6 +11,7 @@ scripts/vevor-crafts card-xmas      # pop-up card + cover sticker sheet (2 jobs)
 scripts/vevor-crafts flexagon       # two trihexaflexagons on one sheet
 scripts/vevor-crafts dodeca         # dodecahedron ornament
 scripts/vevor-crafts letters Hay --font crafts/fonts/Shrikhand-Regular.ttf   # big 3D paper letters, see ../docs/paper-letters.md
+scripts/vevor-crafts letters CURLY --font crafts/fonts/Shrikhand-Regular.ttf --flat-base   # letters that stand: flat bottoms
 scripts/vevor-crafts all
 scripts/vevor-crafts roles          # the image roles
 scripts/vevor-crafts all --synthetic --out /tmp/demo   # drawn stand-ins, no photos

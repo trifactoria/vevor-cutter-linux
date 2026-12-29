@@ -105,7 +105,10 @@ def checklist_rows(letter, sheet_of):
     rows = []
     for pc in letter.pieces:
         w_, h_ = pc.size()
-        what = {"front": "front face", "back": "back face", "wall": "wall strip", "rib": "rib"}[pc.kind]
+        what = {"front": "front face", "back": "back face", "wall": "wall strip", "rib": "rib",
+                "foot": "foot plate"}[pc.kind]
+        if pc.kind == "wall" and pc.meta.get("base"):
+            what = "base plate"
         sh = sheet_of.get(pc.id, ("?", "?"))
         rows.append(("", pc.id, what, str(sh[0]), sh[1], f"{w_:.1f} x {h_:.1f}", "1"))
     return rows
@@ -125,6 +128,12 @@ def describe(letter, piece):
     if piece.kind == "back":
         return ("back face (mirror shape). Goes on LAST, pattern side up" +
                 ("; its flaps fold down inside the wall" if flaps else ""))
+    if piece.kind == "foot":
+        return (f"foot plate, {piece.meta['width']:.1f} in wide: fold in half, glue flat, then glue it under the "
+                "base (its place is printed on it), 100 lb")
+    if piece.kind == "wall" and piece.meta.get("base"):
+        return (f"BASE plate: the flat bottom, {piece.meta['body']:.1f} x {letter.depth:g} in, a long tab to each "
+                f"face; joins the strips at both corners (tab J{piece.meta['joint_end']} folds up), 100 lb")
     if piece.kind == "wall":
         nums = wall_anchors(letter)[piece.id]
         ring = letter.outline.rings[piece.meta["ring"]]
@@ -743,6 +752,7 @@ def map_page(letter, footer, letter_title, pattern=None, origin=(0.0, 0.0), glyp
            "the white arrows (clockwise in this mirrored view), then the next strip, and so on. The thick black "
            "line at each joint is where the previous strip's J tab hides behind the next one. Dotted brown "
            "lines = ribs (small arrow: the side their face tabs point to)." +
+           "".join(f" {b.id} is the BASE plate along the flat bottom." for b in letter.base_pieces) +
            (" Blue = the faces' flaps glue that stretch (the strip has no tab there); orange = the strip's V "
             "tabs, drawn folded onto the face." if v_tabs else ""), size=16, colour=INK)
     spots = spots_or_corners(letter, glyph)
@@ -879,10 +889,19 @@ def steps_pages(letter, footer, letter_title, pattern=None, origin=(0.0, 0.0)):
         chain = " + ".join(p.id.split("-")[-1] for p in ws)
         last = ws[-1]
         order.append(f"{chain} (leave J{last.meta['joint_end']} open)")
+    bases = letter.base_pieces
+    base_text = ""
+    for b in bases:
+        same = [w for w in wall if w.meta["ring"] == b.meta["ring"]]
+        prev = same[same.index(b) - 1]
+        base_text += (f" {b.id.split('-')[-1]} is a BASE plate, flat bottom the letter stands on: it joins like "
+                      f"a strip, but the joints at its ends sit on the bottom corners, so its J tab "
+                      f"(J{b.meta['joint_end']}) and the J tab of {prev.id.split('-')[-1]} fold up on their "
+                      "printed lines before you glue them.")
     S.step("**Join the strips into one band.** In order: " + "; ".join(order) + ". Guide sides up, each strip's J "
            "tab lies ON the next strip's guide side, over the label with the same J number (from outside it is "
            "hidden behind). Glue on the tab's pattern side; strip ends meet edge to edge so the pattern runs on. "
-           "All \"FRONT side\" edges on the same side.",
+           "All \"FRONT side\" edges on the same side." + base_text,
            diagram=join_picture(letter), diagram_w=STEP_W)
     tv = tray_view(letter, 50, walls=[first.id], strip_names=True, start=True, flaps=flaps)
     if flaps:
@@ -961,9 +980,20 @@ def steps_pages(letter, footer, letter_title, pattern=None, origin=(0.0, 0.0)):
         pages.append(S.done())
         S = Page(f"{letter_title}: build it, step by step (3)", None, footer)
         S.n = 6
+    if letter.foot is not None:
+        f = letter.foot
+        S.step(f"**Foot.** The letter's centre of weight is near or past the end of its base, so it stands on a foot: "
+               f"fold {f.id} in half on its line (guide side out), glue the halves flat and let it dry under a "
+               f"book. Glue it under the BASE plate, the base on the printed box ({f.meta['width']:.1f} in wide, "
+               "pattern side of the base down on it), edges flush with the front and back faces.")
     fin = lt.oblique_view(letter, 300, "assembled", pattern=pattern, origin=origin)
+    if bases:
+        stand = ("It stands on its flat BASE plate" + (" and foot" if letter.foot is not None else "") +
+                 ": set it on a flat desk or shelf")
+    else:
+        stand = "It stands on its bottom edge, leaning slightly back on its depth"
     S.step("**Finish.** Brush PVA thinned 1:1 with water over the outside (test a scrap: some inks run), let it dry "
-           "24 hours on its back. It stands on its bottom edge, leaning slightly back on its depth, or hang it "
+           f"24 hours on its back. {stand}, or hang it "
            "with a ribbon glued inside before the back goes on.", diagram=_fit(fin, 240, 240), diagram_w=None)
     pages.append(S.done())
     return pages

@@ -23,6 +23,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from . import duplex as dx
+from . import flatbase as fbase
 from . import fontglyphs as fg
 from . import instructions as ins
 from . import letterparts as lp
@@ -192,7 +193,7 @@ def layout(letter):
     """Nest all pieces of a letter on as few sheets as it takes (first fit)."""
     sheets = [Sheet()]
     order = [letter.front, letter.back] + sorted(letter.wall, key=lambda p: -p.size()[0]) \
-        + sorted(letter.rib_pieces, key=lambda p: -p.size()[0])
+        + sorted(letter.rib_pieces, key=lambda p: -p.size()[0]) + ([letter.foot] if letter.foot else [])
     for piece in order:
         done = False
         for s in sheets:
@@ -429,15 +430,30 @@ def oblique_view(letter, width_px=420, mode="assembled", tilt=(0.75, 0.75), ppi=
     o = letter.outline
     D = letter.depth
     dx, dy = D * tilt[0], D * tilt[1]
-    W, H = o.width + dx, o.height + dy
+    foot = getattr(letter, "foot", None)
+    FT = 0.06                   # the foot's drawn thickness (inches; really two layers of card)
+    lx = max(0.0, -foot.meta["span"][0]) if foot else 0.0          # the foot may stick out left ...
+    rx = max(0.0, foot.meta["span"][1] - o.width) if foot else 0.0  # ... or right of the letter
+    bt = FT if foot else 0.0
+    W, H = o.width + dx + lx + rx, o.height + dy + bt
     k = ppi if ppi else (width_px - 12) / W
     width_px = int(W * k) + 12 if ppi else width_px
     hpx = int(H * k) + 12
     img = Image.new("RGB", (width_px, hpx), "white")
+    img.info["left_in"] = lx    # where letter x = 0 is: lx inches right of the usual place
     d = ImageDraw.Draw(img)
 
     def S(x, y, z=0.0):         # letter space (y up) -> pixels
-        return (6 + (x + dx * z / D) * k, 6 + (o.height + dy - (y + dy * z / D)) * k)
+        return (6 + (lx + x + dx * z / D) * k, 6 + (o.height + dy - (y + dy * z / D)) * k)
+
+    if foot is not None and mode == "assembled":
+        f0, f1 = foot.meta["span"]
+        top = [S(f0, 0, 0), S(f1, 0, 0), S(f1, 0, 1), S(f0, 0, 1)]
+        front = [S(f0, 0, 0), S(f1, 0, 0), S(f1, -FT, 0), S(f0, -FT, 0)]
+        side = [S(f1, 0, 0), S(f1, 0, 1), S(f1, -FT, 1), S(f1, -FT, 0)]
+        d.polygon(top, fill=(225, 218, 200), outline=SHADE["line"])
+        d.polygon(side, fill=SHADE["wall2"], outline=SHADE["line"])
+        d.polygon(front, fill=SHADE["wall"], outline=SHADE["line"])
 
     ln = max(1, round(k * 0.012))
     if mode == "assembled":
@@ -528,10 +544,21 @@ def sheet_contents(sheet):
     elif fb:
         parts.append(fb.pop())
     for kind, word in (("wall", "wall"), ("rib", "ribs")):
-        ids = sorted((p for p in kinds if p.kind == kind), key=lambda p: int(re.sub(r"\D", "", p.id.split("-")[1])))
+        ids = sorted((p for p in kinds if p.kind == kind and not p.meta.get("base")), key=lambda p: int(re.sub(r"\D", "", p.id.split("-")[1])))
         if ids:
             nums = [p.id.split("-")[1] for p in ids]
-            parts.append(f"{word} {nums[0]}" if len(nums) == 1 else f"{word} {nums[0]} to {nums[-1]}")
+            ints = [int(re.sub(r"\D", "", n)) for n in nums]
+            if len(nums) == 1:
+                parts.append(f"{word} {nums[0]}")
+            elif ints == list(range(ints[0], ints[0] + len(ints))) and len(set(nums)) == len(nums):
+                parts.append(f"{word} {nums[0]} to {nums[-1]}")
+            else:                                  # not consecutive: name them all
+                parts.append(f"{word} {', '.join(nums)}")
+    for p in kinds:
+        if p.kind == "wall" and p.meta.get("base"):
+            parts.append(f"base {p.id.split('-')[1]}")
+    if any(p.kind == "foot" for p in kinds):
+        parts.append("foot")
     return ", ".join(parts)
 
 
@@ -541,6 +568,7 @@ def layout_glyph(parts, split=True):
     faces = [p for L in parts for p in (L.front, L.back)]
     walls = sorted((p for L in parts for p in L.wall), key=lambda p: -p.size()[0])
     ribs = sorted((p for L in parts for p in L.rib_pieces), key=lambda p: -p.size()[0])
+    ribs += [L.foot for L in parts if L.foot is not None]
     groups = [(faces, "faces"), (walls + ribs, "structure")] if split else [(faces + walls + ribs, "mixed")]
     out = []
     for pieces, kind in groups:
@@ -731,10 +759,17 @@ class Word:
     included) is `height`; shrunk as a whole if a face would not fit a sheet."""
 
     def __init__(self, text, font=None, height=8.5, depth=DEFAULT_DEPTH, ribs=3,
-                 min_feature_mm=DEFAULT_MIN_FEATURE_MM, thin="thicken", log=None, tabs=DEFAULT_TABS):
+                 min_feature_mm=DEFAULT_MIN_FEATURE_MM, thin="thicken", log=None, tabs=DEFAULT_TABS,
+                 flat_base=None):
+        """flat_base: None (the outlines as drawn) or inches: every part is cut flat that far above its
+        lowest point (flatbase.py: a flat bar only trued up, a narrow bottom trimmed deeper), its wall
+        gets a BASE plate there and, when the centre of mass is not well inside the base, a FOOT."""
         if tabs not in lp.TAB_MODES:
             raise ValueError(f"--tabs: {' or '.join(lp.TAB_MODES)}")
+        if flat_base is not None and not 0.05 <= flat_base <= 1.5:
+            raise ValueError("--flat-base: 0.05 to 1.5 inches")
         self.tabs = tabs
+        self.flat_base = flat_base
         self.source = fg.open_source(font)
         self.text = text
         self.chars = letter_names(text, self.source)
@@ -810,7 +845,12 @@ class Word:
         letters_ = []
         ptag = piece_tag(c)
         for k, part in enumerate(parts):
-            o = lp.Outline(c, polys=part)
+            if self.flat_base is not None:
+                part, flats, cut = fbase.cut_part(part, self.flat_base)
+                o = lp.Outline(c, polys=part, flats=flats)
+                o.cut_plan = cut
+            else:
+                o = lp.Outline(c, polys=part)
             if not fits_alone(lp.face_polys(o)[0]):
                 raise _TooWide(c)
             tag = ptag if k == 0 else f"{ptag}.{k + 1}"
@@ -853,7 +893,32 @@ class Word:
                 out += [f"{g.ch}: {n}" for n in L.notes()]
             if len(g.parts) > 1:
                 out.append(f"{g.ch}: {len(g.parts)} separate parts, each built as its own piece set")
+            for row in self.standing():
+                if row["ch"] == g.ch and row["foot"]:
+                    where = (f"{row['margin_in']:.2f} in from the end of" if row["margin_in"] >= 0
+                             else f"{-row['margin_in']:.2f} in outside")
+                    out.append(f"{row['tag']}: centre of mass {where} its {row['contact_in']:.1f} in flat base: "
+                               f"a FOOT plate {row['foot_in']:.1f} in wide goes under it")
         return out
+
+    def standing(self):
+        """The standing check per part with a flat base: [{ch, tag, cut, trim_in, contact (x0, x1) and
+        contact_in (inches, letter space), cx_in, margin_in, inside, foot, foot_in, margin_foot_in}]."""
+        rows = []
+        for g in self.glyphs:
+            for L in g.parts:
+                if L.standing is None:
+                    continue
+                own, wf = L.standing["own"], L.standing["with_foot"]
+                cut = getattr(L.outline, "cut_plan", None)
+                rows.append({"ch": g.ch, "tag": L.tag, "cut": cut.kind if cut else None,
+                             "trim_in": round(cut.trim_in, 3) if cut else None,
+                             "contact": [round(v, 3) for v in own["contact"]], "contact_in": round(own["width"], 3),
+                             "cx_in": round(own["cx"], 3), "margin_in": round(own["margin"], 3),
+                             "inside": own["inside"], "foot": L.foot is not None,
+                             "foot_in": round(wf["width"], 3) if wf else None,
+                             "margin_foot_in": round(wf["margin"], 3) if wf else None})
+        return rows
 
 
 class _TooWide(Exception):
@@ -927,7 +992,7 @@ def word_oblique(word, ppi=40, mode="assembled", pattern=None):
         for L in g.parts:
             ox, oy = L.outline.origin
             v = oblique_view(L, mode=mode, ppi=ppi, pattern=pattern, origin=(px0 + ox, oy))
-            X = (px + ox - x0) * ppi - 6
+            X = (px + ox - x0 - v.info.get("left_in", 0.0)) * ppi - 6
             Y = (top - (oy + L.outline.height + D * tilt)) * ppi - 6
             mask = Image.eval(v.convert("L"), lambda a: 255 if a < 250 else 0)
             img.paste(v, (int(round(X)), int(round(Y))), mask)
@@ -1046,7 +1111,7 @@ def word_page(word, table):
 def build_project(text, out_dir=None, date=None, height=8.5, depth=DEFAULT_DEPTH, ribs=3, name=None, dpi=DPI,
                   paper=None, template_dir=None, log=None, font=None, min_feature=DEFAULT_MIN_FEATURE_MM,
                   thin="thicken", slug=None, pattern=None, pattern_scale=pat.DEFAULT_SCALE_IN, guides=None,
-                  duplex=dx.DEFAULT_EDGE, tabs=DEFAULT_TABS):
+                  duplex=dx.DEFAULT_EDGE, tabs=DEFAULT_TABS, flat_base=None):
     """Write one project folder with a page group per distinct glyph.  Returns (folder, letters)
     where letters lists every part's Letter; the Word is folder-independent and on `build_project.word`.
     paper=None puts faces on 80 lb and walls and ribs on 100 lb sheets; a paper name puts everything
@@ -1057,7 +1122,9 @@ def build_project(text, out_dir=None, date=None, height=8.5, depth=DEFAULT_DEPTH
     front, back; print.pdf stays the clean front), "front" keeps them on the printed page; default
     back with a pattern, front without.  duplex: the edge the printer turns the sheet on (long | short).
     tabs: "v" (flaps on the faces along straight runs, V-cut teeth on the wall strip along curves) or
-    "classic" (glue tabs on the wall strip all round, as before); job.json keeps it as "tabs"."""
+    "classic" (glue tabs on the wall strip all round, as before); job.json keeps it as "tabs".
+    flat_base: inches (flatbase.py) to cut every letter flat at the bottom with a BASE plate (and a FOOT
+    where it needs one), so it stands on a desk; job.json keeps "flat_base_in" and "standing"."""
     dx.check_edge(duplex)
     guides = guides or ("back" if pattern is not None else "front")
     if guides not in ("front", "back"):
@@ -1066,7 +1133,7 @@ def build_project(text, out_dir=None, date=None, height=8.5, depth=DEFAULT_DEPTH
         raise ValueError("--slug: lower-case letters, digits and dashes")
     pt = pat.Pattern(pattern, pattern_scale) if pattern is not None else None
     word = Word(text, font=font, height=height, depth=depth, ribs=ribs, min_feature_mm=min_feature, thin=thin,
-                log=log, tabs=tabs)
+                log=log, tabs=tabs, flat_base=flat_base)
     build_project.word = word
     build_project.pattern_warnings = list(pt.warnings) if pt is not None else []
     date = date or _dt.date.today().isoformat()
@@ -1131,6 +1198,12 @@ def build_project(text, out_dir=None, date=None, height=8.5, depth=DEFAULT_DEPTH
            "steps": JOB_STEPS if pt is None else JOB_STEPS_PATTERN, "letter_instructions": letter_files,
            "text": text, "font_file": str(Path(font).resolve()) if font else None, "ribs": ribs, "tabs": tabs,
            "pages": pages}
+    if flat_base is not None:
+        job["flat_base_in"] = flat_base
+        job["standing"] = word.standing()
+        feet = [r["tag"] for r in job["standing"] if r["foot"]]
+        job["notes"] += (f" Flat bottoms ({flat_base:g} in): each letter stands on its BASE plate"
+                         + (f"; a FOOT plate under {', '.join(feet)}." if feet else "; no letter needs a foot."))
     if guides == "back":
         # vevor-pnc prints print_duplex on both sides (lp -o sides=two-sided-<duplex>-edge)
         job["duplex"] = duplex
@@ -1166,11 +1239,12 @@ def rewrite_instructions(folder, text, font=None, height=8.5, depth=DEFAULT_DEPT
     """Rebuild the instruction PDFs of an existing letters job in place, nothing else.  The word is
     built again from the same options; every page's cut.svg must come out byte-identical (else a
     LayoutError and nothing is written), so the pictures show exactly the pieces that were cut.
-    The tab layout comes from job.json ("tabs"; a job written before it existed is "classic")."""
+    The tab layout comes from job.json ("tabs"; a job written before it existed is "classic"), and so
+    does the flat base ("flat_base_in", none when missing)."""
     folder = Path(folder)
     job = json.loads((folder / "job.json").read_text())
     word = Word(text, font=font, height=height, depth=depth, ribs=ribs, min_feature_mm=min_feature, thin=thin,
-                log=log, tabs=job.get("tabs", "classic"))
+                log=log, tabs=job.get("tabs", "classic"), flat_base=job.get("flat_base_in"))
     by_id = {p["id"]: p for p in job.get("pages", [])}
     table = {}
     for g in word.glyphs:
