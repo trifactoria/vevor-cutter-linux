@@ -45,6 +45,9 @@ DEFAULT_LEAF_NAMES = {
     "leaves-a.png": ["oak", "maple", "ginkgo", "birch", "holly", "magnolia"],
     "leaves-b.png": ["willow", "aspen", "beech", "bay-laurel", "eucalyptus", "olive"],
 }
+SINGLE_NAMES = {"baylaurel": "bay-laurel"}     # file stem -> leaf type, for single-leaf files
+SINGLE_MAX_HEIGHT_IN = 3.2   # single-leaf tags: never taller than this
+MIN_PLATE_IN = 0.9           # warn when the plate (its narrow side) is smaller than this
 # shapes that did not come out well in the sample sheets (the contact sheet shows why)
 WEAK = {"ginkgo": "the shape is more a fan with a fork than a ginkgo leaf",
         "olive": "the olive leaf is a pointed spike with loose sprigs, the sprigs are cut as one piece"}
@@ -82,10 +85,12 @@ def default_leaf_names(path, n):
     if names and len(names) == n:
         return list(names)
     stem = Path(base).stem
+    if n == 1:
+        return [SINGLE_NAMES.get(stem, stem)]
     return [f"{stem}-{i + 1}" for i in range(n)]
 
 
-def split_sheet(src, names=None, cols=3, bg_tol=BG_TOL):
+def split_sheet(src, names=None, cols=3, bg_tol=BG_TOL, single=None):
     """The separate leaves of one sheet, sorted row-major (rows by centre height, then left to right).
     names: leaf type per leaf in that order (default: the table for this file name)."""
     im = Image.open(src) if not isinstance(src, Image.Image) else src
@@ -97,6 +102,8 @@ def split_sheet(src, names=None, cols=3, bg_tol=BG_TOL):
     keep = [k for k in range(1, n) if st[k, cv2.CC_STAT_AREA] >= MIN_LEAF_PX]
     if not keep:
         raise ValueError(f"{src}: no leaves found")
+    if single and len(keep) > 1:           # --single: the biggest piece is the leaf, the rest is halo or dust
+        keep = [max(keep, key=lambda k: st[k, cv2.CC_STAT_AREA])]
     cols = max(1, min(cols, len(keep)))
     keep.sort(key=lambda k: cen[k][1])
     rows = [sorted(keep[i:i + cols], key=lambda k: cen[k][0]) for i in range(0, len(keep), cols)]
@@ -313,9 +320,25 @@ def read_names(names=None, names_file=None):
     return out
 
 
+def parse_only(items):
+    """['coffee=Coffee*6', 'x=A,B'] -> {'coffee': ['Coffee']*6, 'x': ['A', 'B']}"""
+    out = {}
+    for it in items or []:
+        if "=" not in it:
+            raise ValueError(f"--only wants LEAF=NAME[*N],...: {it!r}")
+        leaf, rest = it.split("=", 1)
+        lst = []
+        for n in (x.strip() for x in rest.split(",") if x.strip()):
+            n, _, c = n.partition("*")
+            lst += [n.strip()] * (int(c) if c else 1)
+        out[leaf.strip()] = lst
+    return out
+
+
 def make_project(sheets, names, leaf_names=None, width_in=WIDTH_IN, font=None, paper=PAPER,
-                 max_height_in=MAX_HEIGHT_IN, name="Leaf tags (AI sheets)", slug="leaf-tags-ai-sheets",
-                 jobs_dir=None, date=None, overwrite=False, blank_preview=False, log=print):
+                 max_height_in=None, name="Leaf tags (AI sheets)", slug="leaf-tags-ai-sheets",
+                 single=None, overrides=None,
+                 jobs_dir=None, date=None, overwrite=False, blank_preview=False, description=None, log=print):
     """One project folder: a page per leaf type (more if the names do not fit on one sheet)."""
     from pnc import papers
     if paper not in papers.PAPERS:
@@ -327,7 +350,11 @@ def make_project(sheets, names, leaf_names=None, width_in=WIDTH_IN, font=None, p
         raise FileExistsError(f"{folder} exists (use --overwrite, or --slug for a new job)")
     leaves = []
     for sheet in sheets:
-        leaves += split_sheet(sheet)
+        leaves += split_sheet(sheet, single=True if single else None)
+    is_single = len(leaves) == len(sheets)      # one leaf per file
+    if max_height_in is None:
+        max_height_in = (SINGLE_MAX_HEIGHT_IN - 2 * T.BORDER_MM / 25.4) if is_single else MAX_HEIGHT_IN   # cut line included
+    overrides = {J.slugify(k): v for k, v in (overrides or {}).items()}
     if leaf_names:
         if len(leaf_names) != len(leaves):
             raise ValueError(f"{len(leaf_names)} leaf names for {len(leaves)} leaves")
@@ -337,7 +364,12 @@ def make_project(sheets, names, leaf_names=None, width_in=WIDTH_IN, font=None, p
     pages, used = [], set()
     for lf in leaves:
         stickers, seen = [], []
-        for nm in names:
+        lf_names = overrides.get(J.slugify(lf.name), names)
+        k_in = scale_for(lf, width_in, max_height_in) * DPI / lf.image.width
+        plate_in = 2 * min(lf.plate[2], lf.plate[3]) * k_in / DPI
+        if plate_in < MIN_PLATE_IN:
+            lf.warnings.append(f"the plate is only {plate_in:.2f} in across (under {MIN_PLATE_IN} in): small text")
+        for nm in lf_names:
             st = make_sticker(lf, nm, width_in, max_height_in, font)
             seen += [w for w in lf.warnings + st.warnings if w not in seen]
             stickers.append(st)
@@ -354,13 +386,13 @@ def make_project(sheets, names, leaf_names=None, width_in=WIDTH_IN, font=None, p
             pid = pid0 if len(sheets_) == 1 else f"{pid0}-{k + 1}"
             title = title0 if len(sheets_) == 1 else f"{title0} {k + 1}/{len(sheets_)}"
             desc = f"{len(placed)} {title0.lower()} leaf tags, {stickers[0].width / DPI:.2f} x {stickers[0].height / DPI:.2f} in"
-            if lf.name in WEAK:
+            if lf.name in WEAK and not is_single:
                 desc += f" (weak shape: {WEAK[lf.name]})"
             pages.append((pid, title, placed, desc))
     if folder.exists():
         shutil.rmtree(folder)
     job = J.write_project(folder, name, pages, created=datetime.datetime.now().replace(microsecond=0),
-                          description="Cardstock hang tags shaped like leaves, the name printed on the blank plate, "
+                          description=description or "Cardstock hang tags shaped like leaves, the name printed on the blank plate, "
                                       "a 4 mm hole at the stem for twine. One page per leaf type.",
                           blank_preview=blank_preview, steps=TAG_STEPS, paper=paper)
     log(f"{folder}  ({len(job['pages'])} pages)")

@@ -79,7 +79,15 @@ def main(argv=None):
     lv.add_argument("--leaf-names", help="leaf types in sheet order, row-major, comma-separated "
                     "(default: a table for leaves-a.png / leaves-b.png)")
     lv.add_argument("--width-in", type=float, default=1.8, help="printed width of a leaf (default 1.8)")
-    lv.add_argument("--max-height-in", type=float, default=3.0, help="narrow leaves shrink to this height (default 3)")
+    lv.add_argument("--max-height-in", type=float, default=None,
+                    help="narrow leaves shrink to this height (default 3, or 3.2 for single-leaf files)")
+    lv.add_argument("--single", action="store_true",
+                    help="each file is ONE leaf tag (also auto-detected when a file holds one leaf); "
+                         "specks and halo pieces are ignored")
+    lv.add_argument("--only", action="append", default=[], metavar="LEAF=N1,N2",
+                    help="this leaf type gets only these names (repeatable), e.g. --only \"coffee=Coffee*6\" "
+                         "(NAME*N repeats a name)")
+    lv.add_argument("--description", help="project description")
     lv.add_argument("--font", help="TTF file for the names (default Fondamento)")
     lv.add_argument("--paper", default="cardstock-65lb", help="paper type (default cardstock-65lb)")
     lv.add_argument("--name", default="Leaf tags (AI sheets)")
@@ -113,8 +121,10 @@ def main(argv=None):
             from . import leaves
             leaves.make_project(a.sheets, leaves.read_names(a.names, a.names_file),
                                 [x.strip() for x in a.leaf_names.split(",") if x.strip()] if a.leaf_names else None,
-                                a.width_in, a.font, a.paper, a.max_height_in, a.name, a.slug, a.jobs_dir,
-                                a.date, a.overwrite, a.blank_preview)
+                                width_in=a.width_in, font=a.font, paper=a.paper, max_height_in=a.max_height_in,
+                                name=a.name, slug=a.slug, jobs_dir=a.jobs_dir, date=a.date,
+                                overwrite=a.overwrite, blank_preview=a.blank_preview, single=a.single,
+                                overrides=leaves.parse_only(a.only), description=a.description)
             return 0
         if a.cmd == "combine":
             import datetime
