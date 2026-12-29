@@ -89,11 +89,11 @@ class OnTheLetters(unittest.TestCase):
         cls.word = letters.Word("Hay", font=str(FONT), height=5.0)
         cls.by = {g.ch: g for g in cls.word.glyphs}
 
-    def pages(self, ch, pt):
-        return letters.glyph_pages(self.by[ch], self.word.depth, pattern=pt)
+    def pages(self, ch, pt, guides=None):
+        return letters.glyph_pages(self.by[ch], self.word.depth, pattern=pt, guides=guides)
 
-    def sheet(self, ch, pt, kind):
-        for t in self.pages(ch, pt):
+    def sheet(self, ch, pt, kind, guides=None):
+        for t in self.pages(ch, pt, guides):
             if t[6] == kind:
                 return t[3], t[5]
         self.fail(f"no {kind} sheet for {ch}")
@@ -249,9 +249,10 @@ class OnTheLetters(unittest.TestCase):
                 self.assertNotEqual(np.asarray(p[3]).tobytes(), np.asarray(q[3]).tobytes() if q[6] != "x" else b"")
 
     def test_labels_and_folds_stay_readable(self):
-        # a dark pattern: the text halo (cream) and the white fold underlay must be on the page
+        # --guides front with a dark pattern: the text halo (cream) and the white fold underlay must be on
+        # the page (the default with a pattern puts the guides on the back: test_crafts_duplex.py)
         pt = pat.Pattern(Image.new("RGB", (32, 32), (40, 30, 90)), 3.0)
-        page, sh = self.sheet("H", pt, "structure")
+        page, sh = self.sheet("H", pt, "structure", guides="front")
         a = np.asarray(page).astype(int)
         cream = (np.abs(a[:, :, 0] - 255) < 2) & (np.abs(a[:, :, 1] - 250) < 2) & (np.abs(a[:, :, 2] - 236) < 2)
         green = (a[:, :, 1] > 130) & (a[:, :, 0] < 30) & (a[:, :, 2] < 30)

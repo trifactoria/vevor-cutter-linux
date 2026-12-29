@@ -225,7 +225,7 @@ def _ball_diagram():
     return im
 
 
-def build(images, out_dir=None, date=None, dpi=DPI, spec=None):
+def build(images, out_dir=None, date=None, dpi=DPI, spec=None, duplex=None):
     spec = spec or CardSpec()
     page, sheet, net, names = render(images, dpi)
     return write_job(
@@ -234,7 +234,7 @@ def build(images, out_dir=None, date=None, dpi=DPI, spec=None):
         notes=("Cardstock 65 lb. One closed red outline (faces + 19 glue tabs) and a slot for the "
                "ribbon. Green dashed = mountain folds (11 face edges + 19 tab bases): score them."),
         instructions=dodeca_instructions(page, sheet, spec), date=date, out_dir=out_dir, dpi=dpi,
-        paper="cardstock-65lb",
+        paper="cardstock-65lb", duplex=duplex,
         description="A twelve-sided paper ornament with a picture on each face and a slot for a ribbon.",
         steps=["Print on 65 lb cardstock, actual size.",
                "Cut through (the green fold lines are not cut).",

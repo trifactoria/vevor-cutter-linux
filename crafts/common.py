@@ -202,16 +202,27 @@ def save_pdf(path, pages, dpi=DPI):
 
 
 def write_job(slug, name, page, sheet, *, kind, labels, stickers, notes, instructions,
-              date=None, out_dir=None, dpi=DPI, seam=False, paper=None, description="", steps=()):
+              date=None, out_dir=None, dpi=DPI, seam=False, paper=None, description="", steps=(),
+              duplex=None):
     """Write job.json, print.pdf, cut.svg, preview.png and instructions.pdf
     into <jobs>/<date>-<slug>/.  Returns the folder.
 
     cut.svg holds the cuts (red) and the folds (green, data-fold); vevor-pnc
-    cuts the red paths and skips the green ones."""
+    cuts the red paths and skips the green ones.
+
+    duplex ("long" | "short"): also write print-duplex.pdf, the print and a
+    back page with the guides (outlines, fold lines seen from the back) where
+    they land after the printer turns the sheet on that edge."""
     date = date or _dt.date.today().isoformat()
     folder = Path(out_dir or jobs_dir()) / f"{date}-{slug}"
     folder.mkdir(parents=True, exist_ok=True)
     save_pdf(folder / "print.pdf", [page], dpi)
+    if duplex:
+        from . import duplex as dx
+        back = dx.Guides.from_cutsheet(sheet).back_page(duplex, dpi, footer=name)
+        dx.write_duplex(folder / "print-duplex.pdf", page, back, dpi)
+    else:
+        (folder / "print-duplex.pdf").unlink(missing_ok=True)
     (folder / "cut.svg").write_text(sheet.svg(folds=True))
     # older crafts versions wrote a red-only copy for a pnc that cut green; it is stale now
     (folder / "cut-red-only.svg").unlink(missing_ok=True)
@@ -238,5 +249,7 @@ def write_job(slug, name, page, sheet, *, kind, labels, stickers, notes, instruc
         "description": description or notes,
         "steps": list(steps),
     }
+    if duplex:
+        job.update(print_duplex="print-duplex.pdf", duplex=duplex, guides="back")
     (folder / "job.json").write_text(json.dumps(job, indent=2) + "\n")
     return folder

@@ -40,6 +40,14 @@ def letters_main(argv):
                          "sheet with mirrored tiles, so the letters need no painting; the cut files do not change")
     ap.add_argument("--pattern-scale", type=float, default=3.0, metavar="IN",
                     help="inches across one picture (default 3); under 150 dpi effective there is a warning")
+    ap.add_argument("--guides", choices=["back", "front"],
+                    help="where the piece names, numbers, fold lines and glue tabs are printed: back (a clean "
+                         "front with only the pattern and the marks, the guides on the back: print-duplex.pdf, "
+                         "printed on both sides) or front (on top of the print, one page). Default: back with "
+                         "--pattern, front without")
+    ap.add_argument("--duplex", choices=["long", "short"], default="long",
+                    help="the edge the printer turns the sheet on for the back page (default long, the usual "
+                         "for portrait letter; switch if the guides come out upside down behind the pieces)")
     ap.add_argument("--name", help="project name (default '3D paper letters: ...')")
     ap.add_argument("--slug", help="job folder name after the date (default paper-letters-<letters>)")
     ap.add_argument("--out", help="jobs folder (default $VEVOR_JOBS_DIR or ~/Stickers/jobs)")
@@ -57,7 +65,8 @@ def letters_main(argv):
         folder, made = letters.build_project(a.text, out_dir=a.out, date=a.date, height=a.height, depth=a.depth,
                                              ribs=a.ribs, name=a.name, template_dir=a.template_dir, font=a.font,
                                              min_feature=a.min_feature, thin=a.thin, slug=a.slug,
-                                             pattern=a.pattern, pattern_scale=a.pattern_scale)
+                                             pattern=a.pattern, pattern_scale=a.pattern_scale,
+                                             guides=a.guides, duplex=a.duplex)
     except (ValueError, letters.LayoutError, fontglyphs.GlyphError) as e:   # PatternError is a ValueError
         print(f"vevor-crafts letters: {e}", file=sys.stderr)
         return 2
@@ -89,6 +98,9 @@ def main(argv=None):
     ap.add_argument("--spec", help="TOML file: card texts and figure roles (see crafts/card.example.toml)")
     ap.add_argument("--out", help="jobs folder (default $VEVOR_JOBS_DIR or ~/Stickers/jobs)")
     ap.add_argument("--date", help="date prefix of the job folders (default today)")
+    ap.add_argument("--duplex", choices=["long", "short"],
+                    help="card-xmas and dodeca: also write print-duplex.pdf, the print plus a back page with the "
+                         "fold lines (seen from the back) and outlines, for printing on both sides")
     a = ap.parse_args(argv)
     if a.what == "roles":
         for r, desc in ROLES.items():
@@ -117,13 +129,13 @@ def main(argv=None):
     made = []
     if a.what in ("card-xmas", "all"):
         from . import card
-        made += card.build(images, out_dir=a.out, date=a.date, spec=spec)
+        made += card.build(images, out_dir=a.out, date=a.date, spec=spec, duplex=a.duplex)
     if a.what in ("flexagon", "all"):
         from . import flexagon
         made.append(flexagon.build(images, out_dir=a.out, date=a.date, spec=spec))
     if a.what in ("dodeca", "all"):
         from . import dodeca
-        made.append(dodeca.build(images, out_dir=a.out, date=a.date, spec=spec))
+        made.append(dodeca.build(images, out_dir=a.out, date=a.date, spec=spec, duplex=a.duplex))
     for f in made:
         print(f)
     return 0

@@ -15,7 +15,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import library, papers, preview
+from . import config as cfgmod, library, papers, preview
 from .session import SessionError
 from .usbcutter import CutterError
 
@@ -46,14 +46,14 @@ class Printer:
             self._media = library.media_choices(self.name, self.runner)
         return self._media
 
-    def print_pdf(self, pdf, quality, media, copies, page=None):
+    def print_pdf(self, pdf, quality, media, copies, page=None, sides=None):
         if self.dry_run:
-            cmd = library.print_command(pdf, self.name, quality, media, copies, page)
+            cmd = library.print_command(pdf, self.name, quality, media, copies, page, sides)
             if media not in self.media():
                 raise library.LibraryError(f"media type {media!r} is not one of {', '.join(self.media())}")
             return {"job_id": None, "command": cmd, "output": "dry run: lp not run", "dry_run": True}
         return library.print_pdf(pdf, self.name, quality, media, copies, runner=self.runner,
-                                 allowed_media=self.media(), page=page)
+                                 allowed_media=self.media(), page=page, sides=sides)
 
     def open_folder(self, folder):
         return library.open_folder(folder, self.spawner)
@@ -99,13 +99,84 @@ def make_handler(sess, printer, allowed_hosts=()):
             raise SessionError(f"job {b.get('id')!r} has no print PDF")
         return ref.pdf, (ref.pdf_page if ref.page else None)
 
+    def edge_override():
+        e = sess.cfg.get("duplex_edge")
+        return e if e in library.DUPLEX_EDGES else None
+
+    def pages_for(b):
+        """-> (job folder or None, [page ids]) for a print: an explicit list of pages (one batch of a
+        group print), the picked page, or the job loaded for cutting (current)."""
+        if b.get("current"):
+            if not sess.job_folder:
+                return None, None
+            try:
+                ref = library.resolve(sess.job_folder, sess.page_id)
+            except library.LibraryError:
+                return None, None
+            if ref.pdf != sess.pdf_path:        # a PDF given on the command line: print that one
+                return None, None
+            return Path(sess.job_folder), [sess.page_id]
+        folder = folder_for(b)
+        pages = b.get("pages")
+        if pages is None:
+            return folder, [b.get("page")]
+        if not isinstance(pages, list) or not pages or len(pages) > 500 \
+                or not all(p is None or isinstance(p, str) for p in pages):
+            raise SessionError("pages must be a list of page ids")
+        return folder, pages
+
     def do_print(b):
-        pdf, page = pdf_for(b)
-        res = printer.print_pdf(pdf, b.get("quality", "High"), b.get("media", library.DEFAULT_MEDIA),
-                                b.get("copies", 1), page=page)
-        sess._log("print", pdf=pdf, page=page, command=res["command"], job_id=res["job_id"],
-                  dry_run=res.get("dry_run", False))
-        return {"print": res}
+        """Print a page, or the pages of one batch, as one lp job per run.  side "duplex" (default)
+        prints a page's print-duplex.pdf on both sides when it has one; "front" the front only.
+        Printing never moves the cutter.  The pages are marked printed after their run (not on a dry
+        run)."""
+        q, m, c = b.get("quality", "High"), b.get("media", library.DEFAULT_MEDIA), b.get("copies", 1)
+        side = b.get("side") or "duplex"
+        folder, pages = pages_for(b)
+        if folder is None:                      # an SVG opened without a job folder
+            pdf, page = pdf_for(b)
+            res = printer.print_pdf(pdf, q, m, c, page=page)
+            sess._log("print", pdf=pdf, page=page, command=res["command"], job_id=res["job_id"],
+                      dry_run=res.get("dry_run", False))
+            return {"print": dict(res, commands=[res["command"]])}
+        runs = library.print_runs(folder, pages, side, edge_override())
+        results, marked = [], []
+        for r in runs:
+            res = printer.print_pdf(r["files"], q, m, c, page=r["pages"], sides=r["sides"])
+            results.append(res)
+            sess._log("print", pdf=r["files"], page=r["pages"], sides=r["sides"], pages=r["page_ids"],
+                      command=res["command"], job_id=res["job_id"], dry_run=res.get("dry_run", False))
+            if not res.get("dry_run") and library.state_writable(folder):
+                library.set_state(folder, r["page_ids"], "printed", library.now_iso())
+                marked += r["page_ids"]
+        dry = any(r.get("dry_run") for r in results)
+        ids = [r["job_id"] for r in results if r.get("job_id")]
+        return {"print": {"job_id": ", ".join(ids) or None, "command": results[0]["command"],
+                          "commands": [r["command"] for r in results], "dry_run": dry,
+                          "output": "\n".join(r.get("output") or "" for r in results),
+                          "duplex": any(r["sides"] for r in runs), "marked": marked}}
+
+    def do_plan(b):
+        folder = folder_for(b)
+        plan = library.print_plan(folder, b.get("scope", "page"), b.get("page"))
+        plan["edge"] = (edge_override() or plan["duplex"]) if plan["duplex"] else None
+        return {"plan": plan}
+
+    def do_page_state(b):
+        key = b.get("key")
+        folder = folder_for(b)
+        library.set_state(folder, [b.get("page")], key, library.now_iso() if b.get("value") else None)
+        sess._log("page-state", folder=str(folder), page=b.get("page"), key=key, value=bool(b.get("value")))
+        return {"page_state": library.read_state(folder)}
+
+    def do_duplex_edge(b):
+        e = b.get("edge")
+        if e not in (None, "") + library.DUPLEX_EDGES:
+            raise SessionError("edge must be long, short or empty (the job's)")
+        sess.cfg["duplex_edge"] = e or None
+        cfgmod.save(sess.cfg)
+        sess._log("duplex-edge", edge=e or None)
+        return {}
 
     def do_open(b):
         cmd = printer.open_folder(folder_for(b))
@@ -270,6 +341,10 @@ def make_handler(sess, printer, allowed_hosts=()):
             float(b["diag_trbl_mm"]) if b.get("diag_trbl_mm") not in (None, "") else None),
         "/api/open-folder": do_open,
         "/api/print": do_print,
+        "/api/print-plan": do_plan,
+        "/api/page-state": do_page_state,
+        "/api/duplex-edge": do_duplex_edge,
+        "/api/goto-expected": lambda b: sess.goto_expected(n(b) if "n" in b else 4),
         "/api/flip": lambda b: sess.flip(b["axis"]),
         "/api/swap-axes": lambda b: sess.swap_axes(),
         "/api/confirm-directions": lambda b: sess.confirm_directions(),

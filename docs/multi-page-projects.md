@@ -26,5 +26,10 @@ JOB_ID... --name N --slug S` copies them into pages and leaves the originals.
 Safety is per page: loading a page resets the registration, and the cut
 confirm names job, page and paper (`cut_key` ends in `|<page id>`).
 
+The project page can also print the picked group, everything not yet printed, or all pages (in paper
+order, one `lp` job per paper with a stop between), and keeps a printed and a cut date per page in
+`pnc-state.json` inside the job folder (badges on the page picker). A page with `print_duplex` (and the
+job's `duplex: long|short`) prints that PDF on both sides. See [duplex-and-printing.md](duplex-and-printing.md).
+
 ![library card](img/pnc-phone/09-library-multipage-card-390.png)
 ![page picker](img/pnc-phone/10-page-picker-390.png)
