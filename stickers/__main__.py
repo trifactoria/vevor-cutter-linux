@@ -1,4 +1,4 @@
-"""vevor-stickers CLI: cutout, sheet, jars, nouveau, trace, leaves, collection, combine."""
+"""vevor-stickers CLI: cutout, sheet, jars, nouveau, trace, leaves, collection, canvas, combine."""
 import argparse
 import sys
 
@@ -116,6 +116,15 @@ def main(argv=None):
     co.add_argument("--overwrite", action="store_true")
     co.add_argument("--blank-preview", action="store_true")
 
+    cn = sub.add_parser("canvas", help="painting stencils (vinyl, 11 x 14 in) for three canvases from a "
+                                       "flat-colour picture of them side by side: stars over a foam wave")
+    cn.add_argument("mockup", help="the picture: three canvases side by side, cream gaps between them")
+    cn.add_argument("--name", default="Canvases: stars on waves")
+    cn.add_argument("--slug", default="canvases-stars-on-waves")
+    cn.add_argument("--jobs-dir")
+    cn.add_argument("--date")
+    cn.add_argument("--overwrite", action="store_true")
+
     m = sub.add_parser("combine", help="copy existing job folders into one multi-page project "
                                        "(the originals stay)")
     m.add_argument("jobs", nargs="+", help="job folders, one page each")
@@ -135,6 +144,10 @@ def main(argv=None):
             from . import trace
             trace.make_project(a.images, a.copies, a.width_in, a.paper, a.border, a.name, a.slug,
                                a.jobs_dir, a.date, a.overwrite, a.blank_preview)
+            return 0
+        if a.cmd == "canvas":
+            from . import canvas
+            canvas.make(a.mockup, a.name, a.slug, a.jobs_dir, a.date, a.overwrite)
             return 0
         if a.cmd == "leaves":
             from . import leaves
