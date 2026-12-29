@@ -49,7 +49,7 @@ class Assets(unittest.TestCase):
 
     def test_style_counts_and_names(self):
         self.assertEqual(list(N.LABEL_STYLES), ["panel", "corners", "vine", "iris", "blobs", "badge"])
-        self.assertEqual(list(N.TAG_STYLES), ["deco", "arch", "leaf", "notch", "ornate"])
+        self.assertEqual(list(N.TAG_STYLES), ["deco", "arch", "leafup", "leaf", "notch", "ornate"])
         self.assertEqual(len(N.DEFAULT_ITEMS), 10)
 
 
@@ -114,10 +114,43 @@ class Tags(unittest.TestCase):
         for l in labels("notch"):
             self.assertEqual(len(l.sticker.paths), 1)         # notches open to the edge
 
+    def test_upright_leaf(self):
+        # portrait, 1.8 x 2.85 in, one 4 mm hole in the stem at the top, name level in the middle
+        for l in labels("leafup"):
+            self.assertEqual(len(l.sticker.paths), 2, l.sticker.label)
+            outer, hole = l.sticker.paths
+            self.assertAlmostEqual(np.ptp(outer[:, 0]) / DPI, 1.8, delta=0.06)
+            self.assertAlmostEqual(np.ptp(outer[:, 1]) / DPI, 2.85, delta=0.06)
+            a = hole / DPI * 25.4
+            self.assertAlmostEqual(np.ptp(a[:, 0]), 4.0, delta=0.3)
+            self.assertAlmostEqual(np.ptp(a[:, 1]), 4.0, delta=0.3)
+            top, bot = outer[:, 1].min(), outer[:, 1].max()
+            self.assertLess(hole[:, 1].mean(), top + (bot - top) * .15)     # in the stem
+            self.assertAlmostEqual(hole[:, 0].mean(), outer[:, 0].mean(), delta=3)
+            self.assertGreaterEqual(np.ptp(outer[:, 0][outer[:, 1] < top + .3 * DPI]) / DPI * 25.4 - 4.0, 2 * 1.5)  # ring round the hole
+            t = l.text
+            self.assertLessEqual(len(t["lines"]), 2)
+            self.assertGreaterEqual(t["em_in"], 0.17)
+        names = {l.sticker.label: l.text["lines"] for l in labels("leafup")}
+        self.assertEqual(len(names["Lentils"]), 1)
+        self.assertEqual(len(names["Black Beans"]), 2)
+        self.assertEqual(len(names["Basmati Rice"]), 2)
+
+    def test_upright_leaf_is_first_leaf_and_old_one_says_sideways(self):
+        keys = list(N.TAG_STYLES)
+        self.assertLess(keys.index("leafup"), keys.index("leaf"))
+        self.assertIn("sideways", N.TAG_STYLES["leaf"].title)
+        self.assertNotIn("sideways", N.TAG_STYLES["leafup"].title)
+
+    def test_upright_sheet_has_ten_tags_in_a_grid(self):
+        pages = N.arrange_tags([l.sticker for l in labels("leafup")])
+        self.assertEqual([len(p) for p in pages], [10])
+
     def test_tags_are_about_3_by_2_inches(self):
         for tag, l in each(N.TAG_STYLES):
-            self.assertAlmostEqual(l.sticker.width / DPI, 2.85, delta=0.1, msg=tag)
-            self.assertAlmostEqual(l.sticker.height / DPI, 1.85, delta=0.1, msg=tag)
+            long_side, short_side = (2.85, 1.85) if not tag.startswith("leafup") else (1.85, 2.85)
+            self.assertAlmostEqual(l.sticker.width / DPI, long_side, delta=0.1, msg=tag)
+            self.assertAlmostEqual(l.sticker.height / DPI, short_side, delta=0.1, msg=tag)
 
     def test_slots_sit_in_the_upper_half(self):
         for l in labels("deco"):
@@ -151,7 +184,7 @@ class Projects(unittest.TestCase):
             self.assertEqual(len(a["pages"]), 6)
             self.assertEqual(a["paper"], "labels-2x-half-letter")
             self.assertEqual(b["name"], "Pantry hang tags (cardstock)")
-            self.assertEqual(len(b["pages"]), 5)
+            self.assertEqual(len(b["pages"]), 6)
             self.assertEqual(b["paper"], "cardstock-65lb")
             self.assertTrue(papers.PAPERS[b["paper"]]["print"])
             self.assertFalse(papers.PAPERS[b["paper"]]["seam"])
@@ -164,6 +197,29 @@ class Projects(unittest.TestCase):
                 N.make_project("tags", N.DEFAULT_ITEMS[:2], td, "2026-01-01", log=lambda *_: None)
             with self.assertRaises(ValueError):
                 N.make_project("cards", jobs_dir=td)
+
+    def test_add_tag_pages_keeps_the_existing_pages(self):
+        with tempfile.TemporaryDirectory() as td:
+            items = N.DEFAULT_ITEMS[:2]
+            tag = N.make_project("tags", items, td, "2026-01-01", blank_preview=True, log=lambda *_: None)
+            job = json.loads((tag / "job.json").read_text())
+            shutil_keep = {e["id"]: (tag / e["cut"]).read_bytes() for e in job["pages"] if e["id"] != "leafup"}
+            # an old folder that predates the style: drop the page, then add it back
+            job["pages"] = [e for e in job["pages"] if e["id"] != "leafup"]
+            (tag / "job.json").write_text(json.dumps(job))
+            new = N.add_tag_pages(tag, ["leafup"], items, blank_preview=True, log=lambda *_: None)
+            ids = [e["id"] for e in new["pages"]]
+            self.assertEqual(ids.count("leafup"), 1)
+            self.assertLess(ids.index("leafup"), ids.index("leaf"))
+            for e in new["pages"]:
+                for key in ("cut", "print", "preview"):
+                    self.assertTrue((tag / e[key]).exists())
+                if e["id"] in shutil_keep:
+                    self.assertEqual((tag / e["cut"]).read_bytes(), shutil_keep[e["id"]], e["id"])
+            self.assertIn("sideways", [e for e in new["pages"] if e["id"] == "leaf"][0]["title"])
+            # a second run replaces the page rather than duplicating it
+            again = N.add_tag_pages(tag, ["leafup"], items, blank_preview=True, log=lambda *_: None)
+            self.assertEqual([e["id"] for e in again["pages"]], ids)
 
     def test_seam_band_is_not_enforced_on_cardstock(self):
         # a path straddling the seam is fine on cardstock, a problem on a label sheet

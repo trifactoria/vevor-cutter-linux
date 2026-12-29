@@ -675,7 +675,7 @@ renders the picture below.
 
 More colour: `vevor-stickers nouveau labels` makes the "Pantry labels: Nouveau" project (six
 Art Nouveau / botanical styles, Fondamento font) and `vevor-stickers nouveau tags` the
-"Pantry hang tags (cardstock)" project (five tags with 5 x 10 mm twine slots, printed on the
+"Pantry hang tags (cardstock)" project (six tag styles: twine slots, notches or a hole, printed on the
 front only). See [docs/hang-tags.md](docs/hang-tags.md), including how to try a tag on a jar.
 
 ![nouveau labels and hang tags](docs/img/nouveau-contact-sheet.png)

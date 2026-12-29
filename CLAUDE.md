@@ -71,7 +71,7 @@ optical eye, no contour-cut support) from Linux.
   `stickers/fonts/`; geometry rules in `tests/test_artlabels.py`, picture from
   `scripts/jar-art-contact-sheet.py`.
 - `stickers/nouveau.py`: `vevor-stickers nouveau labels|tags`: Art Nouveau jar labels (6 pages,
-  label sheet, Fondamento font bundled) and cardstock hang tags (5 pages, 2.85 x 1.8 in, slots
+  label sheet, Fondamento font bundled) and cardstock hang tags (6 pages, 2.85 x 1.8 in, plus the upright leaf 1.8 x 2.85 in with a 4 mm hole, `--add-to FOLDER` adds pages in place; slots
   5 x 10 mm, `cardstock-65lb`, no seam check: `layout.check_paths(seam=False)`,
   `write_project(paper=)`). `docs/hang-tags.md`, tests `tests/test_nouveau.py`, picture
   `scripts/nouveau-contact-sheet.py`.

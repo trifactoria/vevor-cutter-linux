@@ -52,6 +52,9 @@ def main(argv=None):
     n.add_argument("--date")
     n.add_argument("--overwrite", action="store_true")
     n.add_argument("--blank-preview", action="store_true")
+    n.add_argument("--add-to", metavar="FOLDER", help="tags only: add the pages of --styles to this existing "
+                   "project folder (other pages are left alone)")
+    n.add_argument("--styles", default="leafup", help="with --add-to: tag styles to add (default leafup)")
 
     m = sub.add_parser("combine", help="copy existing job folders into one multi-page project "
                                        "(the originals stay)")
@@ -80,6 +83,11 @@ def main(argv=None):
             return 0
         if a.cmd == "nouveau":
             from . import nouveau
+            if a.add_to:
+                if a.project != "tags":
+                    raise SystemExit("--add-to works for tags only")
+                nouveau.add_tag_pages(a.add_to, a.styles.split(","), None, a.blank_preview)
+                return 0
             nouveau.make_project(a.project, None, a.jobs_dir, a.date, a.slug, a.overwrite, a.blank_preview)
             return 0
         if a.cmd == "jars":
