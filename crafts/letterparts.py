@@ -46,6 +46,11 @@ WALL_T_IN = 0.8 * MM          # paper thickness plus clearance: ribs keep this f
 MIN_FEATURE_IN = 1.5 * MM     # nothing finer than this in the cut
 ANCHOR_SPACING_IN = 3.5
 MIN_NOTCH_SPACING_IN = 0.8    # tabs between notches stay long enough to glue
+MIN_TAB_COVER = 0.35          # glue tabs cover at least this share of every contour (else an error) ...
+LOW_TAB_COVER = 0.6           # ... and below this share the letter gets a note (run a glue bead there)
+TIGHT_CONCAVE_IN = 0.2        # an inside curve tighter than this radius: no tab there, a fold line on the wall
+TIGHT_MERGE_IN = 0.25        # tight stretches closer than this are one bend
+TIGHT_PROBE_IN = 0.06         # radius estimate from points this far along the contour on either side
 
 GLYPHS_FILE = Path(__file__).with_name("letter_glyphs.json")
 CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
@@ -158,7 +163,7 @@ def _turns(pts):
     return out
 
 
-def _rotate_to_start(pts):
+def _rotate_to_start(pts, extra=()):
     """Rotate the ring so that vertex 0 sits on a straight run where the segment joint can go: the
     overlap tab (OVERLAP_IN long) must start there and fit between creases.  The start is put in the
     largest gap between creases (the whole ring if it has none)."""
@@ -169,7 +174,7 @@ def _rotate_to_start(pts):
         cum.append(cum[-1] + e)
     P = sum(edge)
     corner = math.radians(CORNER_DEG)
-    cr = [cum[i] for i, t in enumerate(_turns(pts)) if abs(t) > corner]
+    cr = sorted(cum[i] for i, t in enumerate(_turns(pts)) if abs(t) > corner or i in extra)
     if not cr:
         k = max(range(n), key=lambda i: edge[i])
         pos = cum[k] + edge[k] / 2
@@ -194,11 +199,16 @@ class Ring:
     """A closed contour with the material on its left."""
 
     def __init__(self, pts, hole=False, name=""):
-        pts = dedupe(list(pts))
-        pts = _rotate_to_start(pts)
-        self.pts = pts
+        raw = dedupe(list(pts))
+        self._setup(_rotate_to_start(raw))
+        tight = {self.pts[z[4]] for z in tight_zones(self)}       # folds too: keep the joint away from them
+        if tight:
+            self._setup(_rotate_to_start(raw, {i for i, p in enumerate(raw) if p in tight}))
         self.hole = hole
         self.name = name
+
+    def _setup(self, pts):
+        self.pts = pts
         self.n = len(pts)
         self.edge = [math.dist(pts[i], pts[(i + 1) % self.n]) for i in range(self.n)]
         self.s = [0.0]
@@ -250,14 +260,19 @@ class Ring:
 class Outline:
     """Outer ring plus counters of a letter, in letter space (y up, min corner at 0, 0)."""
 
-    def __init__(self, ch, height_in, simplify_in=0.004):
-        contours = load_glyph(ch)
-        cap = height_in
-        polys = [[(x * cap, y * cap) for x, y in c] for c in contours]
-        polys = [simplify_ring(p, simplify_in) for p in polys]
+    def __init__(self, ch, height_in=None, simplify_in=0.004, polys=None):
+        """`ch` at `height_in` from the bundled Poppins outlines, or `polys`: one part of a glyph (an
+        outer contour and its holes) already in inches, y up (see letters.Word)."""
+        if polys is None:
+            contours = load_glyph(ch)
+            cap = height_in
+            polys = [[(x * cap, y * cap) for x, y in c] for c in contours]
+        polys = [dedupe(simplify_ring(dedupe(list(p)), simplify_in)) for p in polys]
+        polys = [p for p in polys if len(p) >= 3]
         xs = [p[0] for c in polys for p in c]
         ys = [p[1] for c in polys for p in c]
         x0, y0 = min(xs), min(ys)
+        self.origin = (x0, y0)                # where the min corner was (y = 0 is the baseline for a font glyph)
         polys = [[(x - x0, y - y0) for x, y in c] for c in polys]
         self.width = max(xs) - x0
         self.height = max(ys) - y0
@@ -328,17 +343,65 @@ class Break:
     vertex: int
 
 
+def curve_radius(ring, i, h=TIGHT_PROBE_IN):
+    """Signed radius of the contour at vertex i (+ convex, - concave) from the circle through the
+    points h before and after it along the contour; inf on a straight run."""
+    s = ring.s[i]
+    a, _ = ring.at(s - h)
+    b = ring.pts[i]
+    c, _ = ring.at(s + h)
+    cross = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0])
+    if abs(cross) < 1e-12:
+        return math.inf
+    return math.dist(a, b) * math.dist(b, c) * math.dist(a, c) / (2 * cross)
+
+
+def tight_zones(ring, limit=TIGHT_CONCAVE_IN):
+    """Inside (concave) curves tighter than `limit` that are not a sharp corner:
+    [(s0, s1, s_tightest, radius, vertex)] along the ring.  The wall strip would have to curl
+    round a pencil there and a tab cannot lie flat, so the tab is left out (cut) and the wall gets
+    a printed fold line at the tightest point (fold instead of curl if the card resists)."""
+    corner = math.radians(CORNER_DEG)
+    crease_s = [ring.s[i] for i in range(ring.n) if abs(ring.turn[i]) > corner]
+    zones, cur = [], None
+    for i in range(ring.n):
+        r = curve_radius(ring, i)
+        s = ring.s[i]
+        near_corner = any(min(abs(s - c), ring.perimeter - abs(s - c)) <= TIGHT_PROBE_IN * 1.5 for c in crease_s)
+        if r < 0 and -r < limit and not near_corner:
+            if cur is None:
+                cur = [s, s, s, -r, i]
+            cur[1] = s
+            if -r < cur[3]:
+                cur[2], cur[3], cur[4] = s, -r, i
+        elif cur is not None:
+            zones.append(tuple(cur))
+            cur = None
+    if cur is not None:
+        zones.append(tuple(cur))
+    merged = []                       # zones closer than TIGHT_MERGE_IN are one bend: one fold at the tightest point
+    for z in zones:
+        if merged and z[0] - merged[-1][1] < TIGHT_MERGE_IN:     # (not across the ring start)
+            m = merged[-1]
+            merged[-1] = (m[0], z[1]) + (m[2:] if m[3] <= z[3] else z[2:])
+        else:
+            merged.append(z)
+    return [(max(0.0, z0 - 0.04), min(ring.perimeter, z1 + 0.04), st, r, v) for z0, z1, st, r, v in merged]
+
+
 def plan_breaks(ring):
-    """Where the wall is creased or the tabs are notched, along the ring."""
+    """Where the wall is creased or the tabs are notched, along the ring.  A tight inside curve
+    (tight_zones) is a fold, like a concave corner."""
     corner = math.radians(CORNER_DEG)
     smooth = math.radians(SMOOTH_BREAK_DEG)
+    tight = {z[4] for z in tight_zones(ring)}
     raw = []                    # (vertex, kind, own turn, smooth turning since the previous break)
     acc = 0.0
     inner = 0.0
     last_s = 0.0
     for i in range(1, ring.n):
         t = ring.turn[i]
-        if abs(t) > corner:
+        if abs(t) > corner or i in tight:
             raw.append([i, "crease", t, inner])
             acc, inner, last_s = 0.0, 0.0, ring.s[i]
         else:
@@ -362,8 +425,68 @@ def _notch(phi, tab):
     return phi > 0 and 2 * tab * math.tan(min(phi, math.radians(150)) / 2) >= GAP_IN
 
 
-def tab_spans(ring, breaks, tab=TAB_IN):
-    """Glue tabs along the ring: (base0, base1, free0, free1) in arc length, no tab shorter than 8 mm."""
+def tab_spans(ring, breaks, tab=TAB_IN, outline=None):
+    """Glue tabs along the ring: (base0, base1, free0, free1) in arc length, no tab shorter than 8 mm.
+    No tab over a tight inside curve.  With the outline, a tab whose free edge would reach across the
+    stroke (out of the material, or within the wall thickness of another contour) is shortened or
+    dropped."""
+    spans = _raw_tab_spans(ring, breaks, tab)
+    cuts = [(z0, z1) for z0, z1, *_ in tight_zones(ring)]
+    out = []
+    for sp in spans:
+        for piece in _subtract(sp, cuts):
+            out += _reach_ok(piece, ring, tab, outline)
+    return [sp for sp in out if sp[3] - sp[2] >= MIN_TAB_IN]
+
+
+def _subtract(span, cuts):
+    """A span minus arc-length intervals: the ends that are cut become square (base = free)."""
+    parts = [span]
+    for c0, c1 in cuts:
+        nxt = []
+        for b0, b1, f0, f1 in parts:
+            if c1 <= f0 or c0 >= f1:
+                nxt.append((b0, b1, f0, f1))
+                continue
+            if c0 > f0:
+                nxt.append((b0, c0, f0, c0))
+            if c1 < f1:
+                nxt.append((c1, b1, c1, f1))
+        parts = nxt
+    return parts
+
+
+def _reach_ok(span, ring, tab, outline, step=0.05):
+    if outline is None:
+        return [span]
+    b0, b1, f0, f1 = span
+    n = max(2, int((f1 - f0) / step) + 1)
+    ss = [f0 + (f1 - f0) * k / (n - 1) for k in range(n)]
+    ok = []
+    for s in ss:
+        (x, y), d = ring.at(s)
+        q = (x - d[1] * (tab + WALL_T_IN), y + d[0] * (tab + WALL_T_IN))      # left = into the material
+        mid = (x - d[1] * tab * 0.5, y + d[0] * tab * 0.5)
+        ok.append(outline.inside(q) and outline.inside(mid))
+    if all(ok):
+        return [span]
+    out, k = [], 0
+    while k < n:
+        if not ok[k]:
+            k += 1
+            continue
+        j = k
+        while j + 1 < n and ok[j + 1]:
+            j += 1
+        first, last = k == 0, j == n - 1
+        a = f0 if first else ss[k] + step * 0.5
+        b = f1 if last else ss[j] - step * 0.5
+        out.append((b0 if first else a, b1 if last else b, a, b))
+        k = j + 1
+    return out
+
+
+def _raw_tab_spans(ring, breaks, tab=TAB_IN):
     bounds = [None] + list(breaks) + [None]
     spans = []
     for a, b in zip(bounds, bounds[1:]):
@@ -431,7 +554,7 @@ def choose_splits(ring, breaks, max_body=MAX_BODY_IN, overlap=OVERLAP_IN):
             raise GeometryError(f"{ring.name}: cannot split the wall")
 
 
-def build_wall(ch, outline, depth, tab=TAB_IN, anchor_of=None, ribs=()):
+def build_wall(ch, outline, depth, tab=TAB_IN, anchor_of=None, ribs=(), reach_check=True):
     """Wall segment pieces for every ring.  Returns (pieces, plan) where plan has the totals
     the tests check."""
     T, D = tab, depth
@@ -441,7 +564,7 @@ def build_wall(ch, outline, depth, tab=TAB_IN, anchor_of=None, ribs=()):
     joint_no = 0
     for ri, ring in enumerate(outline.rings):
         breaks = plan_breaks(ring)
-        spans = tab_spans(ring, breaks, tab)
+        spans = tab_spans(ring, breaks, tab, outline if reach_check else None)
         splits = choose_splits(ring, breaks)
         nseg = len(splits) - 1
         joints0 = joint_no
@@ -694,20 +817,24 @@ def pole(outline):
 class Letter:
     """All pieces of one letter at one size."""
 
-    def __init__(self, ch, height=8.5, depth=1.25, ribs=3, scale=1.0):
-        ch = ch.upper()
+    def __init__(self, ch, height=8.5, depth=1.5, ribs=3, scale=1.0, outline=None, tag=None):
+        """The Poppins letter `ch` at `height`, or a ready `outline` (a font glyph part, see
+        letters.Word): then `ch` is the character as typed and `tag` the piece id prefix."""
+        if outline is None:
+            ch = ch.upper()
         self.ch, self.depth, self.n_ribs, self.scale = ch, float(depth), ribs, scale
+        self.tag = tag or ch
         self.requested_height = float(height)
-        self.outline = Outline(ch, height * scale)
+        self.outline = outline if outline is not None else Outline(ch, height * scale)
         o = self.outline
         self.height, self.width = o.height, o.width
         self.anchors = self._anchors()
         by_ring = {}
         for num, ri, s in self.anchors:
             by_ring.setdefault(ri, []).append((num, s))
-        self.wall, self.wall_plan = build_wall(ch, o, self.depth, TAB_IN, lambda ri: by_ring.get(ri, []))
+        self.wall, self.wall_plan = build_wall(self.tag, o, self.depth, TAB_IN, lambda ri: by_ring.get(ri, []))
         self.rib_plan = plan_ribs(o, self.depth, ribs)
-        self.rib_pieces = [build_rib(ch, k + 1, r, self.depth, o) for k, r in enumerate(self.rib_plan)]
+        self.rib_pieces = [build_rib(self.tag, k + 1, r, self.depth, o) for k, r in enumerate(self.rib_plan)]
         self._mark_rib_ends()
         self.front = self._face("front")
         self.back = self._face("back")
@@ -734,7 +861,7 @@ class Letter:
         o = self.outline
         mirror = which == "back"
         polys = face_polys(o, mirror)
-        pid = f"{self.ch}-{'F' if which == 'front' else 'B'}"
+        pid = f"{self.tag}-{'F' if which == 'front' else 'B'}"
         labels = []
         (px, py), clear = pole(o)
         py_page = o.height - py
@@ -742,7 +869,7 @@ class Letter:
         size = max(0.2, min(0.55, clear * 0.7))
         title = "FRONT" if which == "front" else "BACK"
         sub = "print side = outside" if which == "front" else "mirror image, print side = outside"
-        labels.append((px_page, py_page, f"{self.ch}  {title}", size * 0.5, 0, (100, 100, 100)))
+        labels.append((px_page, py_page, f"{self.tag}  {title}", size * 0.5, 0, (100, 100, 100)))
         labels.append((px_page, py_page + size * 0.55, sub, size * 0.24, 0, (140, 140, 140)))
         for num, ri, s in self.anchors:
             ring = o.rings[ri]
@@ -803,7 +930,7 @@ class Letter:
             want = ring.perimeter + OVERLAP_IN * len(info["segments"])
             if abs(total - want) > 1e-6:
                 raise GeometryError(f"{ring.name}: segments with overlaps {total:.4f} in, expected {want:.4f} in")
-            if info["tab_length"] < 0.6 * ring.perimeter:
+            if info["tab_length"] < MIN_TAB_COVER * ring.perimeter:
                 raise GeometryError(f"{ring.name}: glue tabs cover only {info['tab_length']:.1f} of "
                                     f"{ring.perimeter:.1f} in of the contour")
         if TAB_IN < 8 * MM or RIB_TAB_IN < 8 * MM or RIB_END_IN < 8 * MM:
@@ -816,18 +943,91 @@ class Letter:
                 p = (r["x0"] + (r["x1"] - r["x0"]) * i / n, r["y"])
                 if not o.inside(p, margin=WALL_T_IN):
                     raise GeometryError(f"{rp.id}: chord leaves the letter (inset {WALL_T_IN / MM:.1f} mm) at {p}")
-        # 3. nothing finer than 1.5 mm in any cut
+        # 3. the wall stands on simple contours that do not cross, and no glue tab reaches across a stroke
+        problems = wall_problems(o, self.depth)
+        if problems:
+            raise GeometryError(problems[0])
+        # 4. nothing finer than 1.5 mm in any cut
         for p in self.pieces:
             bad = thin_features(p.cuts)
             if bad:
                 raise GeometryError(f"{p.id}: material or gap finer than 1.5 mm near {bad[0]}")
         return True
 
+    def notes(self):
+        """Things the builder should know that are not errors: contours with few glue tabs."""
+        out = []
+        for info, ring in zip(self.wall_plan, self.outline.rings):
+            share = info["tab_length"] / ring.perimeter
+            if share < LOW_TAB_COVER:
+                out.append(f"glue tabs cover {share:.0%} of the {ring.name} (narrow stroke or tight curves): "
+                           f"run a bead of glue along the join there")
+        return out
+
+    def tight_spots(self):
+        """[(ring name, x, y, radius in)] of tight inside curves (tab left out, fold line on the wall)."""
+        out = []
+        for r in self.outline.rings:
+            for z0, z1, st, rad, v in tight_zones(r):
+                out.append((r.name, r.pts[v][0], r.pts[v][1], rad))
+        return out
+
     def summary(self):
         return {"letter": self.ch, "height_in": round(self.height, 2), "width_in": round(self.width, 2),
                 "depth_in": self.depth, "scale": round(self.scale, 3),
                 "wall_segments": len(self.wall), "ribs": len(self.rib_pieces),
                 "perimeter_in": round(self.outline.perimeter(), 2)}
+
+
+def _segments_cross(p1, p2, p3, p4):
+    def orient(a, b, c):
+        return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+    d1, d2 = orient(p3, p4, p1), orient(p3, p4, p2)
+    d3, d4 = orient(p1, p2, p3), orient(p1, p2, p4)
+    return d1 * d2 < 0 and d3 * d4 < 0
+
+
+def contour_crossings(outline):
+    """Pairs of contour segments that cross (a self-intersecting wall): [(ring a, i, ring b, j)]."""
+    segs = []
+    for ri, r in enumerate(outline.rings):
+        for i in range(r.n):
+            segs.append((ri, i, r.pts[i], r.pts[(i + 1) % r.n]))
+    arr = np.array([[min(a[0], b[0]), min(a[1], b[1]), max(a[0], b[0]), max(a[1], b[1])] for _, _, a, b in segs])
+    out = []
+    for k, (ri, i, a, b) in enumerate(segs):
+        lo = arr[k + 1:]
+        cand = np.nonzero((lo[:, 0] <= arr[k, 2]) & (lo[:, 2] >= arr[k, 0]) & (lo[:, 1] <= arr[k, 3])
+                          & (lo[:, 3] >= arr[k, 1]))[0] + k + 1
+        for m in cand:
+            rj, j, c, d = segs[m]
+            if rj == ri and (abs(i - j) <= 1 or abs(i - j) == outline.rings[ri].n - 1):
+                continue
+            if _segments_cross(a, b, c, d):
+                out.append((ri, i, rj, j))
+    return out
+
+
+def wall_problems(outline, depth, tab=TAB_IN):
+    """Why a wall of this depth would not stand: contours that cross (the wall would run through
+    itself), and glue tabs whose free edge leaves the material (they would poke through the wall on
+    the other side of a stroke).  Depth itself never makes the wall intersect: it stands square on
+    the face; it is checked only to be positive."""
+    out = []
+    if depth <= 0:
+        out.append("depth must be positive")
+    for ra, i, rb, j in contour_crossings(outline)[:3]:
+        out.append(f"contours cross: {outline.rings[ra].name} segment {i} and {outline.rings[rb].name} segment {j}")
+    for ring in outline.rings:
+        for b0, b1, f0, f1 in tab_spans(ring, plan_breaks(ring), tab, outline):
+            for k in range(5):
+                s = f0 + (f1 - f0) * k / 4
+                (x, y), d = ring.at(s)
+                q = (x - d[1] * tab, y + d[0] * tab)
+                if not outline.inside(q):
+                    out.append(f"{ring.name}: glue tab at {s:.2f} in reaches out of the letter")
+                    break
+    return out
 
 
 def _left_normal(d):

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Pictures for the 3D paper letters: assembled-view diagrams of L, A and O (docs/img/letters-assembled.png)
-and the four sheets of the A (docs/img/letters-sheets-a.png).  No cutter, no printer."""
+"""Pictures for the 3D paper letters in the bundled Poppins Bold: assembled-view diagrams of L, A and O
+(docs/img/letters-assembled.png) and the sheets of the A (docs/img/letters-sheets-a.png).  Pictures from a
+font file: scripts/letters-font-pictures.py.  No cutter, no printer."""
 import sys
 import tempfile
 from pathlib import Path
@@ -20,7 +21,8 @@ def assembled(out):
     W, H = 520, 560
     sheet = Image.new("RGB", (W * 3 + 40, H * 3 + 90), "white")
     d = ImageDraw.Draw(sheet)
-    d.text((20, 14), "3D paper letters: L, A, O  (depth 1.25 in; cabinet view, back shifted up and right)",
+    d.text((20, 14), f"3D paper letters: L, A, O  (Poppins Bold, depth {letters.DEFAULT_DEPTH:g} in; cabinet view, "
+                     "back shifted up and right)",
            font=font("bold", 22), fill=(30, 30, 30))
     for c, (t, _) in enumerate(cols):
         d.text((20 + c * W + 10, 52), t, font=font("sans", 20), fill=(70, 70, 70))

@@ -1,10 +1,13 @@
-"""Large 3D paper letters (A-Z, 0-9) as a multi-page print-and-cut project.
+"""Large 3D paper letters from any font as a multi-page print-and-cut project.
 
-Each letter is a page group: a front face, its mirror image as the back, a wall strip
-that follows every contour (cut into segments that fit a sheet) and cross-section ribs.
-The pieces are nested on letter-size cardstock sheets with the four registration marks.
-Only the outline is cut (red); folds and scores are printed (green).  The geometry is in
-letterparts.py; this module nests, draws, checks the sheets and writes the job folder.
+A word is laid out at its true proportions (one scale for the whole word: the tallest part,
+descenders included, is the requested height), thin parts are thickened or trimmed at the final
+size (thinfeat.py), and each distinct glyph becomes a page group: a front face, its mirror image
+as the back, a wall strip that follows every contour (cut into segments that fit a sheet) and
+cross-section ribs.  Faces are nested on 80 lb sheets, walls and ribs on 100 lb sheets, each with
+the four registration marks.  Only the outline is cut (red); folds and scores are printed (green).
+The geometry is in letterparts.py, the outlines in fontglyphs.py (a .ttf/.otf, or the bundled
+Poppins Bold polylines); this module scales, nests, draws, checks the sheets and writes the job.
 """
 
 import json
@@ -18,12 +21,18 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw
 
+from . import fontglyphs as fg
 from . import instructions as ins
 from . import letterparts as lp
+from . import thinfeat
 from .common import (CUT_MAX_Y_IN, DPI, MARK_CLEAR_IN, MARKS_IN, PAGE_IN, CutSheet, draw_crosshairs,
                      font, jobs_dir, new_page, preview, save_pdf)
 
-PAPER = "cardstock-65lb"
+PAPER = "cardstock-65lb"           # legacy single paper (build_project(paper=...))
+FACE_PAPER = "cardstock-80lb"      # front and back faces
+WALL_PAPER = "cardstock-100lb"     # wall strips and ribs: the structure
+DEFAULT_DEPTH = 1.5
+DEFAULT_MIN_FEATURE_MM = 7.0
 REGION = (0.35, 0.35, PAGE_IN[0] - 0.35, CUT_MAX_Y_IN)    # cut paths stay inside (x0, y0, x1, y1); 0.35 in as the sticker sheets
 CELL = 0.04                  # nesting grid, inches
 GAP_CELLS = 2                # 2 cells = 2 mm between neighbouring pieces
@@ -167,7 +176,7 @@ def fit_scale(ch, height, min_scale=0.4):
     return math.floor(lo * 400) / 400
 
 
-def make_letter(ch, height=8.5, depth=1.25, ribs=3):
+def make_letter(ch, height=8.5, depth=DEFAULT_DEPTH, ribs=3):
     """A verified Letter, scaled down if it is too wide for a sheet."""
     sc = fit_scale(ch, height)
     letter = lp.Letter(ch, height, depth, ribs, scale=sc)
@@ -335,14 +344,16 @@ SHADE = {"front": (250, 247, 238), "back": (222, 222, 222), "wall": (203, 190, 1
          "rib": (190, 150, 105), "line": (55, 55, 55)}
 
 
-def oblique_view(letter, width_px=420, mode="assembled", tilt=(0.75, 0.75)):
+def oblique_view(letter, width_px=420, mode="assembled", tilt=(0.75, 0.75), ppi=None):
     """Cabinet-projection picture of the letter: back shifted up and to the right.
-    mode: assembled | wall (wall ring standing on the front, no back) | ribs (front shown as an outline)."""
+    mode: assembled | wall (wall ring standing on the front, no back) | ribs (front shown as an outline).
+    ppi fixes the scale (pixels per inch) instead of the width."""
     o = letter.outline
     D = letter.depth
     dx, dy = D * tilt[0], D * tilt[1]
     W, H = o.width + dx, o.height + dy
-    k = (width_px - 12) / W
+    k = ppi if ppi else (width_px - 12) / W
+    width_px = int(W * k) + 12 if ppi else width_px
     hpx = int(H * k) + 12
     img = Image.new("RGB", (width_px, hpx), "white")
     d = ImageDraw.Draw(img)
@@ -421,11 +432,11 @@ def assembly_strip(letter, height_px=210):
 def sheet_contents(sheet):
     kinds = [p.piece for p in sheet.placed]
     parts = []
-    fb = [p.kind for p in kinds if p.kind in ("front", "back")]
+    fb = {p.kind for p in kinds if p.kind in ("front", "back")}
     if len(fb) == 2:
         parts.append("front and back")
     elif fb:
-        parts.append(fb[0])
+        parts.append(fb.pop())
     for kind, word in (("wall", "wall"), ("rib", "ribs")):
         ids = sorted((p for p in kinds if p.kind == kind), key=lambda p: int(re.sub(r"\D", "", p.id.split("-")[1])))
         if ids:
@@ -434,18 +445,41 @@ def sheet_contents(sheet):
     return ", ".join(parts)
 
 
-def letter_pages(letter, dpi=DPI):
-    """[(page id, title, description, print image, CutSheet, sheet)] for one letter."""
-    sheets = layout(letter)
+def layout_glyph(parts, split=True):
+    """Nest the pieces of one glyph (all its parts) on sheets.  split: faces on their own sheets
+    (80 lb) and walls and ribs on others (100 lb).  Returns [(Sheet, kind)], kind faces | structure | mixed."""
+    faces = [p for L in parts for p in (L.front, L.back)]
+    walls = sorted((p for L in parts for p in L.wall), key=lambda p: -p.size()[0])
+    ribs = sorted((p for L in parts for p in L.rib_pieces), key=lambda p: -p.size()[0])
+    groups = [(faces, "faces"), (walls + ribs, "structure")] if split else [(faces + walls + ribs, "mixed")]
+    out = []
+    for pieces, kind in groups:
+        sheets = []
+        for piece in pieces:
+            rots = (0,) if piece.kind in ("front", "back") else (0, 90)
+            if not any(s.try_place(piece, rots) for s in sheets):
+                s = Sheet()
+                if not s.try_place(piece, rots):
+                    raise LayoutError(f"{piece.id}: does not fit a sheet")
+                sheets.append(s)
+        out += [(s, kind) for s in sheets]
+    return out
+
+
+def glyph_pages(glyph, depth, dpi=DPI, split=True):
+    """[(page id, title, description, print image, CutSheet, sheet, kind)] for one glyph."""
+    sheets = layout_glyph(glyph.parts, split)
     n = len(sheets)
     out = []
-    for i, sh in enumerate(sheets, 1):
+    first = glyph.parts[0]
+    for i, (sh, kind) in enumerate(sheets, 1):
         problems = check_sheet(sh)
         if problems:
-            raise LayoutError(f"{letter.ch} sheet {i}: " + "; ".join(problems))
-        footer = (f"{letter.ch}  sheet {i} of {n}   depth {letter.depth:g} in   height {letter.height:.1f} in   "
-                  f"cardstock, print at 100 %, cut line is not printed")
-        strip = assembly_strip(letter, 160) if i == 1 else None
+            raise LayoutError(f"{glyph.ch} sheet {i}: " + "; ".join(problems))
+        stock = {"faces": "80 lb", "structure": "100 lb cover", "mixed": "65 lb+"}[kind]
+        footer = (f"{glyph.ch}  sheet {i} of {n}   depth {depth:g} in   height {glyph.height:.1f} in   "
+                  f"{stock} cardstock, print at 100 %, cut line is not printed")
+        strip = assembly_strip(first, 160) if i == 1 else None
 
         def extra(page, strip=strip):
             if strip is not None:
@@ -455,40 +489,352 @@ def letter_pages(letter, dpi=DPI):
                 put_text(page, (1.05 + im.width / dpi + 1.9, 10.28), "Glue order: wall to the front, ribs, back last.",
                          0.1, 0, (110, 110, 110), dpi, kind="sans")
         page, cs = render_sheet(sh, footer, extra)
-        title = f"{letter.ch}: sheet {i} of {n} ({sheet_contents(sh)})"
+        title = f"{glyph.ch}: sheet {i} of {n} ({sheet_contents(sh)})"
         desc = f"{', '.join(p.piece.id for p in sh.placed)}"
-        out.append((f"{letter.ch.lower()}-sheet-{i}", title, desc, page, cs, sh))
+        out.append((f"{glyph.page_tag}-sheet-{i}", title, desc, page, cs, sh, kind))
     return out
 
 
+def letter_pages(letter, dpi=DPI):
+    """Pages of one Letter, faces and structure mixed (the old layout)."""
+    g = Glyph(letter.ch, letter.ch.lower(), [letter])
+    return [t[:6] for t in glyph_pages(g, letter.depth, dpi, split=False)]
+
+
 PAGE_STEPS = [
-    "Print this page on cardstock at 100 %, no scaling. Only the green fold lines and the labels are printed.",
+    "Print this page at 100 %, no scaling, on the cardstock the page asks for (faces 80 lb, walls and ribs "
+    "100 lb cover). Only the green fold lines and the labels are printed.",
     "Load the printed sheet, register the four crosshairs and cut: only the outline (red) is cut.",
     "Score every green line with an empty ballpoint pen against a ruler. Dashed = mountain (fold away from you), "
     "solid = valley.",
-    "Fold the tabs back and the wall at every green crease, then glue with tacky glue (see the instructions).",
+    "Fold the tabs back and the wall at every green crease, then glue with PVA (see the instructions).",
 ]
 
 JOB_STEPS = [
-    "Pick a letter, then a sheet. Each letter has a few sheets: front, back, the wall strips and the ribs.",
-    "Print each sheet on cardstock at 100 %, register the marks, cut.",
+    "Pick a letter, then a sheet. Each letter has a few sheets: front and back (80 lb), the wall strips and "
+    "ribs (100 lb cover).",
+    "Print each sheet at 100 %, register the marks, cut.",
     "Score and fold the green lines, then glue: wall to the front face, ribs inside, the back last.",
     "Strengthen and paint when dry (instructions.pdf).",
 ]
 
 
-def letter_names(text):
-    """Unique supported characters of `text` in order (spaces are skipped, case folded)."""
+def letter_names(text, source=None):
+    """Unique glyphs of `text` in order (spaces skipped).  The bundled Poppins source folds case
+    and knows A-Z and 0-9; a font file keeps case and takes any character it has an outline for."""
+    source = source or fg.JsonGlyphs()
     out = []
-    for c in text.upper():
+    for c in text:
         if c.isspace():
             continue
-        if c not in lp.CHARS:
-            raise ValueError(f"no outline for {c!r}: letters A-Z and digits 0-9 only")
+        if source.fold_case:
+            c = c.upper()
+            if c not in lp.CHARS:
+                raise ValueError(f"no outline for {c!r}: letters A-Z and digits 0-9 only (or pass --font)")
+        elif not source.has(c):
+            raise ValueError(f"the font {source.name} has no outline for {c!r}")
         if c not in out:
             out.append(c)
     if not out:
         raise ValueError("no letters given")
+    return out
+
+
+def page_tag(ch, chars):
+    """Page id prefix: a for A (as before), a-small for a when A is in the same word, u0026 for &."""
+    if ch.isascii() and ch.isalnum():
+        if ch.islower() and ch.upper() in chars:
+            return ch + "-small"
+        return ch.lower()
+    return f"u{ord(ch):04x}"
+
+
+def piece_tag(ch):
+    """Piece id prefix (A-F, a-W1 ...): the character itself when it is a plain letter or digit."""
+    return ch if ch.isascii() and ch.isalnum() else f"u{ord(ch):04x}"
+
+
+def group_parts(polys):
+    """Closed polylines -> parts: [[outer, hole, ...]], each outer with the holes directly inside it
+    (an i is two parts: the stem and the dot).  Nesting by containment; orientation is ignored."""
+    areas = [abs(lp.signed_area(p)) for p in polys]
+    depth = []
+    for i, p in enumerate(polys):
+        probe = p[0]
+        depth.append(sum(1 for j, q in enumerate(polys) if j != i and areas[j] > areas[i]
+                         and lp.point_in_poly(probe, q)))
+    parts = {}
+    for i in sorted(range(len(polys)), key=lambda i: -areas[i]):
+        if depth[i] % 2 == 0:
+            parts[i] = [polys[i]]
+    for i in range(len(polys)):
+        if depth[i] % 2 == 1:
+            owners = [j for j in parts if depth[j] == depth[i] - 1 and areas[j] > areas[i]
+                      and lp.point_in_poly(polys[i][0], polys[j])]
+            if owners:
+                parts[min(owners, key=lambda j: areas[j])].append(polys[i])
+    return sorted(parts.values(), key=lambda pp: min(x for x, _ in pp[0]))
+
+
+@dataclass
+class Glyph:
+    """One distinct character of the word: its parts (Letters), where it sits in the word, and what
+    the thin-feature treatment did."""
+    ch: str
+    page_tag: str
+    parts: list
+    pen_x: float = 0.0            # inches from the word's start (advance widths, kerning ignored)
+    advance: float = 0.0
+    font_polys: list = None       # the font outline at the final size, inches, y up, baseline y = 0
+    thin: "thinfeat.Result" = None
+
+    @property
+    def height(self):
+        ys = [L.outline.origin[1] + d for L in self.parts for d in (0.0, L.outline.height)]
+        return max(ys) - min(ys)
+
+    @property
+    def width(self):
+        xs = [L.outline.origin[0] + d for L in self.parts for d in (0.0, L.outline.width)]
+        return max(xs) - min(xs)
+
+    def bounds(self):
+        """(x0, y0, x1, y1) of the treated glyph, inches, baseline y = 0."""
+        xs = [L.outline.origin[0] + d for L in self.parts for d in (0.0, L.outline.width)]
+        ys = [L.outline.origin[1] + d for L in self.parts for d in (0.0, L.outline.height)]
+        return min(xs), min(ys), max(xs), max(ys)
+
+
+class Word:
+    """A word at its true proportions: one scale for every glyph so the tallest part (descenders
+    included) is `height`; shrunk as a whole if a face would not fit a sheet."""
+
+    def __init__(self, text, font=None, height=8.5, depth=DEFAULT_DEPTH, ribs=3,
+                 min_feature_mm=DEFAULT_MIN_FEATURE_MM, thin="thicken", log=None):
+        self.source = fg.open_source(font)
+        self.text = text
+        self.chars = letter_names(text, self.source)
+        self.requested_height = float(height)
+        self.depth, self.ribs = float(depth), ribs
+        self.min_feature_in = min_feature_mm / 25.4
+        self.thin_mode = thin
+        raw = {c: self.source.contours(c) for c in self.chars}
+        top = max(p[1] for c in raw.values() for q in c for p in q)
+        bottom = min(p[1] for c in raw.values() for q in c for p in q)
+        self.unit = height / (top - bottom)               # inches per font unit at full size
+        self.raw = raw
+        self.scale = self._fit_scale()
+        for attempt in range(6):
+            try:
+                self.glyphs = [self._glyph(c, log) for c in self.chars]
+                break
+            except _TooWide:
+                self.scale = math.floor(self.scale * 0.98 * 400) / 400
+        else:
+            raise LayoutError("the word does not fit the sheets even after shrinking")
+        x = 0.0
+        sequence = [c.upper() if self.source.fold_case else c for c in text]
+        self.sequence = []                                 # (glyph or None for a space, pen x)
+        by_ch = {g.ch: g for g in self.glyphs}
+        gap = 0.4                                          # letters are separate pieces: a little air
+        for c in sequence:
+            if c.isspace():
+                x += 0.3 * self.unit * self.scale * self._em()
+                self.sequence.append((None, x))
+                continue
+            g = by_ch[c]
+            self.sequence.append((g, x))
+            x += g.advance + gap
+        for g in self.glyphs:
+            g.pen_x = next(px for gg, px in self.sequence if gg is g)
+
+    def _em(self):
+        return self.source.units_per_em
+
+    @property
+    def k(self):
+        return self.unit * self.scale
+
+    def _scaled(self, c, k=None):
+        k = self.k if k is None else k
+        return [[(x * k, y * k) for x, y in q] for q in self.raw[c]]
+
+    def _fit_scale(self, min_scale=0.4):
+        def ok(sc):
+            for c in self.chars:
+                for part in group_parts(self._scaled(c, self.unit * sc)):
+                    o = lp.Outline(c, polys=part)
+                    if not fits_alone(lp.face_polys(o)[0]):
+                        return False
+            return True
+        if ok(1.0):
+            return 1.0
+        lo, hi = min_scale, 1.0
+        if not ok(lo):
+            raise LayoutError(f"the word does not fit a sheet even at {min_scale:.0%} size")
+        for _ in range(9):
+            mid = (lo + hi) / 2
+            lo, hi = (mid, hi) if ok(mid) else (lo, mid)
+        return math.floor(lo * 400) / 400
+
+    def _glyph(self, c, log=None):
+        if log:
+            log(f"{c}: building")
+        polys = self._scaled(c)
+        res = thinfeat.treat(polys, self.min_feature_in, self.thin_mode)
+        parts = group_parts(res.polys)
+        letters_ = []
+        ptag = piece_tag(c)
+        for k, part in enumerate(parts):
+            o = lp.Outline(c, polys=part)
+            if not fits_alone(lp.face_polys(o)[0]):
+                raise _TooWide(c)
+            L = lp.Letter(c, self.requested_height, self.depth, self.ribs, scale=self.scale, outline=o,
+                          tag=ptag if k == 0 else f"{ptag}.{k + 1}")
+            L.verify()
+            letters_.append(L)
+        return Glyph(c, page_tag(c, self.chars), letters_, advance=self.source.advance(c) * self.k,
+                     font_polys=polys, thin=res)
+
+    @property
+    def height(self):
+        ys = [y for g in self.glyphs for y in g.bounds()[1::2]]
+        return max(ys) - min(ys)
+
+    def warnings(self):
+        """Human-readable list: thin parts changed or still below the limit, narrow notches, tight
+        inside curves (no tab there, fold line on the wall), glyphs in several parts."""
+        out = []
+        lim = self.min_feature_in * 25.4
+        for g in self.glyphs:
+            for ch in g.thin.changes:
+                if ch.kind == "narrow gap":
+                    out.append(f"{g.ch}: narrow notch or sharp inside corner, {ch.where} at ({ch.x:.1f}, {ch.y:.1f} in), "
+                               f"{ch.width_in * 25.4:.1f} mm across (< {lim:g} mm): weed it carefully, the wall turns "
+                               f"sharply there")
+                else:
+                    out.append(ch.text(g.ch) + f" (limit {lim:g} mm)")
+            for L in g.parts:
+                ox, oy = L.outline.origin
+                for ring, x, y, r in L.tight_spots():
+                    out.append(f"{g.ch}: tight inside curve on the {ring} at ({x + ox:.1f}, {y + oy:.1f} in), "
+                               f"radius {r:.2f} in (< {lp.TIGHT_CONCAVE_IN:g} in): no glue tab there, fold the wall "
+                               f"on the printed line")
+            for L in g.parts:
+                out += [f"{g.ch}: {n}" for n in L.notes()]
+            if len(g.parts) > 1:
+                out.append(f"{g.ch}: {len(g.parts)} separate parts, each built as its own piece set")
+        return out
+
+
+class _TooWide(Exception):
+    pass
+
+
+# ------------------------------------------------------------------ word pictures
+
+def word_preview(word, ppi=60, show_font=True):
+    """The assembled word on one line, at true relative size, with the baseline (kerning ignored)."""
+    m = 0.6
+    x1 = max(px + g.bounds()[2] for g, px in word.sequence if g) + m
+    x0 = min(px + g.bounds()[0] for g, px in word.sequence if g) - m
+    top = max(g.bounds()[3] for g in word.glyphs) + m
+    bot = min(g.bounds()[1] for g in word.glyphs) - m - 0.5
+    W, H = int((x1 - x0) * ppi), int((top - bot) * ppi)
+    img = Image.new("RGB", (W, H), "white")
+    d = ImageDraw.Draw(img)
+
+    def P(x, y):
+        return ((x - x0) * ppi, (top - y) * ppi)
+    d.line([P(x0, 0), P(x1, 0)], fill=(120, 160, 220), width=2)
+    d.text((W - 6, P(0, 0)[1] + 4), "baseline", font=font("sans", 14), fill=(120, 160, 220), anchor="ra")
+    for g, px in word.sequence:
+        if g is None:
+            continue
+        mask = Image.new("L", img.size, 0)
+        md = ImageDraw.Draw(mask)
+        for L in g.parts:
+            ox, oy = L.outline.origin
+            o = L.outline
+            md.polygon([P(px + ox + x, oy + y) for x, y in o.outer.pts], fill=255)
+            for r in o.rings[1:]:
+                md.polygon([P(px + ox + x, oy + y) for x, y in r.pts], fill=0)
+        img.paste(Image.new("RGB", img.size, SHADE["front"]), (0, 0), mask)
+        for L in g.parts:
+            ox, oy = L.outline.origin
+            for r in L.outline.rings:
+                pts = [P(px + ox + x, oy + y) for x, y in r.pts]
+                d.line(pts + pts[:1], fill=SHADE["line"], width=2)
+        if show_font and g.thin.changed:
+            for q in g.font_polys:
+                pts = [P(px + x, y) for x, y in q]
+                for a, b in zip(pts, pts[1:] + pts[:1]):
+                    _dashed(d, a, b, (200, 60, 60), 1, 5, 4)
+        b = g.bounds()
+        d.text((P(px + (b[0] + b[2]) / 2, 0)[0], P(0, bot + 0.35)[1]),
+               f"{g.ch}: {g.height:.1f} in tall, {g.width:.1f} in wide", font=font("sans", 15), fill=INK, anchor="mm")
+    return img
+
+
+def word_oblique(word, ppi=40, mode="assembled"):
+    """Cabinet view of every letter of the word, in order, on the baseline."""
+    tilt = 0.75
+    D = word.depth
+    m = 0.4
+    shift = D * tilt + 0.15                       # each letter moves right by its depth offset: no overlap
+    seq = [(g, px + k * shift) for k, (g, px) in enumerate(word.sequence)]
+    x0 = min(px + g.bounds()[0] for g, px in seq if g) - m
+    x1 = max(px + g.bounds()[2] for g, px in seq if g) + D * tilt + m
+    top = max(g.bounds()[3] for g in word.glyphs) + D * tilt + m
+    bot = min(g.bounds()[1] for g in word.glyphs) - m
+    img = Image.new("RGB", (int((x1 - x0) * ppi), int((top - bot) * ppi)), "white")
+    for g, px in seq:
+        if g is None:
+            continue
+        for L in g.parts:
+            v = oblique_view(L, mode=mode, ppi=ppi)
+            ox, oy = L.outline.origin
+            X = (px + ox - x0) * ppi - 6
+            Y = (top - (oy + L.outline.height + D * tilt)) * ppi - 6
+            mask = Image.eval(v.convert("L"), lambda a: 255 if a < 250 else 0)
+            img.paste(v, (int(round(X)), int(round(Y))), mask)
+    return img
+
+
+def thin_picture(word, ppi=40):
+    """Font outline (black line), treated outline (grey), thickened areas red, trimmed areas blue,
+    with the change list under each letter."""
+    cols = []
+    for g in word.glyphs:
+        r = g.thin
+        before, after = r.before, r.after
+        im = np.full(before.shape + (3,), 255, np.uint8)
+        im[after] = (215, 215, 215)
+        im[after & ~before] = (215, 40, 40)
+        im[before & ~after] = (60, 90, 220)
+        cnt, _ = cv2.findContours(before.astype(np.uint8), cv2.RETR_CCOMP, cv2.CHAIN_APPROX_NONE)
+        cv2.drawContours(im, cnt, -1, (0, 0, 0), max(1, int(round(0.012 / r.res))))
+        s = ppi * r.res
+        pil = Image.fromarray(im).resize((max(1, int(im.shape[1] * s)), max(1, int(im.shape[0] * s))), Image.LANCZOS)
+        cols.append((g, pil, r.origin[1]))
+    top = max(o for _, _, o in cols)
+    hmax = max(int((top - o) * ppi) + p.height for _, p, o in cols)
+    notes = {g.ch: [c.text() for c in g.thin.changes if c.kind != "narrow gap"] or ["no change"] for g in word.glyphs}
+    nlines = max(len(v) for v in notes.values())
+    colw = [max(p.width, 300) for _, p, _ in cols]
+    W = sum(colw) + 20 * (len(cols) + 1)
+    H = hmax + 70 + 20 * nlines
+    out = Image.new("RGB", (W, H), "white")
+    d = ImageDraw.Draw(out)
+    d.text((20, 8), f"font outline (black line), treated: thickened = red, trimmed = blue; limit "
+                    f"{word.min_feature_in * 25.4:g} mm, mode {word.thin_mode}", font=font("sans", 16), fill=INK)
+    x = 20
+    for (g, p, o), w in zip(cols, colw):
+        y = 34 + int((top - o) * ppi)
+        out.paste(p, (x, y))
+        for k, ln in enumerate(notes[g.ch]):
+            d.text((x, 40 + hmax + 20 * k), ln[:60], font=font("sans", 13), fill=(70, 70, 70))
+        x += w + 20
     return out
 
 
@@ -497,70 +843,114 @@ def instructions_page(letters):
                   "Big letters from cardstock: a front and a back face joined by a wall strip, with ribs inside. "
                   "About one sheet tall, " + f"{letters[0].depth:g} in deep.")
     S.step("**Print and cut** every sheet of the letter (vevor-pnc: pick the letter, then each sheet). "
-           "Print on cardstock at 100 %. Only the red outline is cut; green lines are printed.")
+           "Faces on 80 lb cardstock, wall strips and ribs on 100 lb cover stock or thicker, at 100 %. "
+           "Only the red outline is cut; green lines are printed.")
     S.step("**Score and fold.** Run an empty ballpoint pen along a ruler on every green line, then fold: dashed "
            "lines fold away from you (mountain), solid lines toward you (valley). The grey hatched tabs are glue "
            "tabs. Pieces are numbered; the small numbers on the faces and on the wall mark the same points.",
            diagram=assembly_strip(letters[0], 150), diagram_w=380)
-    S.step("**Glue with tacky white glue (PVA)**, not a glue stick: a thin line on the tab, press, clamp with "
-           "clothespins for a minute. Join the wall segments first (overlap tab J1 under the start of the next "
-           "segment, in order), around every outline and every counter (hole).")
+    S.step("**Glue with PVA (white glue) or book-binding glue,** not a glue stick: a thin line on the tab, press, "
+           "clamp with clothespins for a minute. Join the wall segments first (overlap tab J1 under the start of "
+           "the next segment, in order), around every outline and every counter (hole).")
     S.step("**Wall to the front.** Lay the front face printed side down. Glue the wall's front tabs to the "
-           "inside of the face, matching the numbers (1, 2, 3 ...). Work around a few inches at a time.")
+           "inside of the face, matching the numbers (1, 2, 3 ...). Work around a few inches at a time. Where a "
+           "tight inside curve has no tab, fold the wall on its printed line and run a bead of glue along the join.")
     S.step("**Ribs.** Each rib is marked on the wall (a dotted box with R1, R2 ...). Glue its end tabs to the wall "
            "there and its long tabs to the face, then fit the next one.")
     S.step("**Back last.** Run glue on the wall's back tabs and set the back face on top, printed side up, edges "
            "matching. Press flat under books for an hour.")
     S.step("**Make it strong and paint it.** Brush a coat of PVA glue thinned 1:1 with water over the outside. "
-           "For a hard shell, cover it in papier-mache: thin newspaper strips (about 1 in) dipped in flour paste "
-           "or PVA glue thinned with 1 part water, two layers, smoothing the edges. Dry 24 hours, sand lightly, "
-           "then paint. Glue it to a board, or add a loop of string at the top (a ribbon through the wall "
-           "before the back goes on).")
-    S.note("Wide letters are scaled down to fit a sheet: the sheets say the height. Nothing here talks to the "
-           "cutter by itself: vevor-pnc cuts the sheets.")
+           "For a hard shell, cover it in papier-mache: thin newspaper strips (about 1 in) dipped in wheat or "
+           "flour paste or PVA thinned with 1 part water, two layers, smoothing the edges. Dry 24 hours, sand "
+           "lightly, prime with gesso or white acrylic, then paint. Glue it to a board, or add a loop of string "
+           "at the top (a ribbon through the wall before the back goes on).")
+    S.note("Nothing here talks to the cutter by itself: vevor-pnc cuts the sheets.")
     return S.done()
 
 
-def build_project(text, out_dir=None, date=None, height=8.5, depth=1.25, ribs=3, name=None, dpi=DPI,
-                  paper=PAPER, template_dir=None, log=None):
-    """Write one project folder with a page group per letter.  Returns (folder, letters)."""
-    chars = letter_names(text)
+def word_page(word, table):
+    """Instructions page 2: the whole word, the sheets per letter and the warnings."""
+    S = ins.Sheet("The word, assembled",
+                  f"{word.source.name}, {word.height:.1f} in tall overall (descenders included), {word.depth:g} in "
+                  f"deep, at true proportions: put the letters side by side on one baseline.")
+    prev = word_preview(word, 60, show_font=False)
+    w = ins.W - 2 * ins.M
+    prev = prev.resize((w, int(prev.height * w / prev.width)), Image.LANCZOS)
+    S.img.paste(prev, (ins.M, S.y))
+    S.y += prev.height + 16
+    S.note("Sheets per letter: " + "; ".join(f"{ch} {n['faces']} faces (80 lb) + {n['structure']} wall/rib "
+                                              f"(100 lb)" for ch, n in table.items()), size=19, colour=ins.INK)
+    warns = word.warnings()
+    S.note("Checks: " + (f"{len(warns)} notes" if warns else "nothing thinner than "
+                         f"{word.min_feature_in * 25.4:g} mm, no tight curves"), size=19, colour=ins.INK)
+    for wn in warns[:18]:
+        S.note("- " + wn, size=16)
+    return S.done()
+
+
+def build_project(text, out_dir=None, date=None, height=8.5, depth=DEFAULT_DEPTH, ribs=3, name=None, dpi=DPI,
+                  paper=None, template_dir=None, log=None, font=None, min_feature=DEFAULT_MIN_FEATURE_MM,
+                  thin="thicken", slug=None):
+    """Write one project folder with a page group per distinct glyph.  Returns (folder, letters)
+    where letters lists every part's Letter; the Word is folder-independent and on `build_project.word`.
+    paper=None puts faces on 80 lb and walls and ribs on 100 lb sheets; a paper name puts everything
+    on that paper (pieces mixed)."""
+    if slug and not re.fullmatch(r"[a-z0-9][a-z0-9-]*", slug):
+        raise ValueError("--slug: lower-case letters, digits and dashes")
+    word = Word(text, font=font, height=height, depth=depth, ribs=ribs, min_feature_mm=min_feature, thin=thin,
+                log=log)
+    build_project.word = word
     date = date or _dt.date.today().isoformat()
-    slug = "paper-letters-" + "".join(c.lower() for c in chars)
+    if not slug:
+        slug = "paper-letters-" + "".join(c.lower() if c.isascii() and c.isalnum() else "" for c in word.chars)
     folder = Path(out_dir or jobs_dir()) / f"{date}-{slug}"
     pages = []
-    letters = []
-    for ch in chars:
-        if log:
-            log(f"{ch}: building")
-        letter = make_letter(ch, height, depth, ribs)
-        letters.append(letter)
-        for pid, title, desc, page, cs, sh in letter_pages(letter, dpi):
+    letters_ = [L for g in word.glyphs for L in g.parts]
+    table = {}
+    for g in word.glyphs:
+        split = paper is None
+        made = glyph_pages(g, depth, dpi, split=split)
+        table[g.ch] = {"faces": sum(1 for t in made if t[6] == "faces"),
+                       "structure": sum(1 for t in made if t[6] == "structure"), "total": len(made)}
+        for pid, title, desc, page, cs, sh, kind in made:
             d = folder / "pages" / pid
             d.mkdir(parents=True, exist_ok=True)
             save_pdf(d / "print.pdf", [page], dpi)
             (d / "cut.svg").write_text(cs.svg(folds=True))
             preview(page, cs).save(d / "preview.png", optimize=True)
+            pg_paper = paper or (FACE_PAPER if kind == "faces" else WALL_PAPER)
             pages.append({
-                "id": pid, "title": title, "description": desc, "paper": paper,
-                "group": ch, "group_title": f"Letter {ch}",
+                "id": pid, "title": title, "description": desc, "paper": pg_paper,
+                "group": g.ch, "group_title": f"Letter {g.ch}",
                 "cut": f"pages/{pid}/cut.svg", "print": f"pages/{pid}/print.pdf",
                 "preview": f"pages/{pid}/preview.png", "stickers": len(sh.placed),
                 "marks_in": [list(m) for m in MARKS_IN], "steps": PAGE_STEPS})
             if template_dir:
-                export_template(letter, pid, page, cs, template_dir)
-    save_pdf(folder / "instructions.pdf", [instructions_page(letters)], dpi=ins.IDPI)
-    sizes = ", ".join(f"{L.ch} {L.height:.1f} x {L.width:.1f} in" for L in letters)
+                export_template(None, pid, page, cs, template_dir)
+    folder.mkdir(parents=True, exist_ok=True)
+    word_preview(word).save(folder / "word-preview.png", optimize=True)
+    word_oblique(word).save(folder / "word-assembled.png", optimize=True)
+    thin_picture(word).save(folder / "thin-features.png", optimize=True)
+    save_pdf(folder / "instructions.pdf", [instructions_page(letters_), word_page(word, table)], dpi=ins.IDPI)
+    chars = word.chars
+    sizes = ", ".join(f"{g.ch} {g.height:.1f} x {g.width:.1f} in" for g in word.glyphs)
+    warns = word.warnings()
     job = {"name": name or PROJECT_NAME + (": " + ", ".join(chars) if len(chars) <= 8 else ""),
            "created": _dt.datetime.now().isoformat(timespec="seconds"), "page": "letter", "labels": "none",
-           "kind": "craft", "paper": paper, "marks_in": [list(m) for m in MARKS_IN], "instructions": "instructions.pdf",
-           "notes": f"Depth {depth:g} in, ribs {ribs}. Sizes: {sizes}. Cardstock 65 lb or heavier.",
-           "description": (f"Big paper letters ({', '.join(chars)}), about {height:g} in tall and {depth:g} in deep: "
-                           "front and back faces, a wall strip and ribs. Pick a letter, then print and cut each "
-                           "of its sheets."),
+           "kind": "craft", "paper": paper or FACE_PAPER, "marks_in": [list(m) for m in MARKS_IN],
+           "instructions": "instructions.pdf",
+           "notes": (f"Font {word.source.name}. Depth {depth:g} in, ribs {ribs}, scale {word.scale:.3f}. Sizes: {sizes}. "
+                     + ("Faces 80 lb cardstock, walls and ribs 100 lb cover or thicker." if paper is None
+                        else f"Paper {paper}.")),
+           "description": (f"Big paper letters ({', '.join(chars)}) in {word.source.name}, {word.height:.1f} in tall "
+                           f"overall at true proportions and {depth:g} in deep: front and back faces, a wall strip "
+                           "and ribs. Pick a letter, then print and cut each of its sheets."),
+           "font": word.source.name, "height_in": round(word.height, 3), "depth_in": depth, "scale": word.scale,
+           "min_feature_mm": min_feature, "thin": thin, "warnings": warns, "sheets": table,
+           "word_preview": "word-preview.png",
            "steps": JOB_STEPS, "pages": pages}
     (folder / "job.json").write_text(json.dumps(job, indent=2) + "\n")
-    return folder, letters
+    return folder, letters_
 
 
 def export_template(letter, pid, page, cs, folder):

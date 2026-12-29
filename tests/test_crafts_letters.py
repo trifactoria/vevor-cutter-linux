@@ -239,7 +239,7 @@ class ProjectTests(unittest.TestCase):
     def test_job_json_is_a_multi_page_project_with_groups(self):
         j = self.job
         self.assertEqual(j["name"], "3D paper letters: L, A, O")
-        self.assertEqual(j["paper"], "cardstock-65lb")
+        self.assertEqual(j["paper"], "cardstock-80lb")
         self.assertTrue((self.folder / "instructions.pdf").exists())
         ids = [p["id"] for p in j["pages"]]
         self.assertEqual(len(ids), len(set(ids)))
@@ -248,7 +248,8 @@ class ProjectTests(unittest.TestCase):
             self.assertRegex(p["title"], rf"^{p['group']}: sheet \d of \d \(.+\)$")
             for key in ("cut", "print", "preview"):
                 self.assertTrue((self.folder / p[key]).exists(), p[key])
-            self.assertEqual(p["paper"], "cardstock-65lb")
+            want = "cardstock-80lb" if re.search(r"\((front|back)", p["title"]) else "cardstock-100lb"
+            self.assertEqual(p["paper"], want, p["title"])
             self.assertEqual(len(p["marks_in"]), 4)
         for ch in "LAO":
             n = sum(1 for p in j["pages"] if p["group"] == ch)
@@ -327,7 +328,7 @@ class PncCutTests(unittest.TestCase):
             root = ET.parse(folder / "pages" / first / "cut.svg").getroot()
             n_red = len(root.findall(".//{http://www.w3.org/2000/svg}g[@id='cut']/{http://www.w3.org/2000/svg}path"))
             self.assertEqual(s.state()["job"]["paths"], n_red)
-            self.assertTrue(s.state()["cut_key"].endswith(f"|cardstock-65lb|{first}"))
+            self.assertTrue(s.state()["cut_key"].endswith(f"|cardstock-80lb|{first}"))
             s.set_mode("quick")
             register(s, [1, 4])
             s.cut(confirm=True, wait=True, expect=s.state()["cut_key"])
@@ -357,7 +358,8 @@ class CliTests(unittest.TestCase):
 
 class NoPersonalNamesTest(unittest.TestCase):
     def test_sources_and_glyph_data_are_generic(self):
-        text = "".join((ROOT / "crafts" / n).read_text() for n in ("letters.py", "letterparts.py"))
+        text = "".join((ROOT / "crafts" / n).read_text()
+                       for n in ("letters.py", "letterparts.py", "fontglyphs.py", "thinfeat.py"))
         for word in ("andy", "/home/"):
             self.assertNotIn(word, text.lower())
 

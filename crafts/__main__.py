@@ -4,7 +4,7 @@
   vevor-crafts flexagon    trihexaflexagons (two strips on one sheet)
   vevor-crafts dodeca      dodecahedron ornaments
   vevor-crafts all         all of the above
-  vevor-crafts letters TEXT   big 3D paper letters (A-Z, 0-9), one project with a page group per letter
+  vevor-crafts letters TEXT   big 3D paper letters from any font (--font), a page group per letter
 
 Images: --images FILE (role -> path JSON), default
 ~/.config/vevor-crafts/images.json; --synthetic uses drawn stand-ins.
@@ -22,12 +22,21 @@ from .images import ROLES, ImageSet, config_path
 
 def letters_main(argv):
     ap = argparse.ArgumentParser(prog="vevor-crafts letters",
-                                 description="Big 3D paper letters: front, back, wall strips and ribs on cardstock sheets.")
-    ap.add_argument("text", help="letters and digits to make (A-Z, 0-9; each distinct one once)")
-    ap.add_argument("--height", type=float, default=8.5, help="letter height in inches (default 8.5; wide letters shrink to fit)")
-    ap.add_argument("--depth", type=float, default=1.25, help="depth in inches (default 1.25)")
+                                 description="Big 3D paper letters from any font: front, back, wall strips and ribs "
+                                             "on cardstock sheets, the word at its true proportions.")
+    ap.add_argument("text", help="the word (each distinct character once; case kept with --font)")
+    ap.add_argument("--font", help="a .ttf or .otf file (default: the bundled Poppins Bold capitals, A-Z and 0-9)")
+    ap.add_argument("--height", type=float, default=8.5,
+                    help="height of the tallest part of the word, descenders included, in inches (default 8.5; "
+                         "the whole word shrinks if a letter is too wide for a sheet)")
+    ap.add_argument("--depth", type=float, default=1.5, help="depth in inches (default 1.5)")
     ap.add_argument("--ribs", type=int, default=3, help="rib scan lines per letter (default 3)")
+    ap.add_argument("--min-feature", type=float, default=7.0, metavar="MM",
+                    help="thinnest paper part at the final size, mm (default 7)")
+    ap.add_argument("--thin", choices=["thicken", "trim", "none"], default="thicken",
+                    help="what to do with parts thinner than --min-feature (default thicken; none only warns)")
     ap.add_argument("--name", help="project name (default '3D paper letters: ...')")
+    ap.add_argument("--slug", help="job folder name after the date (default paper-letters-<letters>)")
     ap.add_argument("--out", help="jobs folder (default $VEVOR_JOBS_DIR or ~/Stickers/jobs)")
     ap.add_argument("--date", help="date prefix of the job folder (default today)")
     ap.add_argument("--template-dir", help="also write every sheet as NAME.svg + NAME.pdf here")
@@ -36,16 +45,28 @@ def letters_main(argv):
         ap.error("--height: 3 to 9 inches (a sheet is 11 in with the marks)")
     if not 0.5 <= a.depth <= 3.0:
         ap.error("--depth: 0.5 to 3 inches")
-    from . import letters
+    if not 1.0 <= a.min_feature <= 30.0:
+        ap.error("--min-feature: 1 to 30 mm")
+    from . import fontglyphs, letters
     try:
         folder, made = letters.build_project(a.text, out_dir=a.out, date=a.date, height=a.height, depth=a.depth,
-                                             ribs=a.ribs, name=a.name, template_dir=a.template_dir)
-    except (ValueError, letters.LayoutError) as e:
+                                             ribs=a.ribs, name=a.name, template_dir=a.template_dir, font=a.font,
+                                             min_feature=a.min_feature, thin=a.thin, slug=a.slug)
+    except (ValueError, letters.LayoutError, fontglyphs.GlyphError) as e:
         print(f"vevor-crafts letters: {e}", file=sys.stderr)
         return 2
-    for L in made:
-        note = f" (scaled to {L.scale:.0%} to fit a sheet)" if L.scale < 1 else ""
-        print(f"{L.ch}: {L.height:.1f} x {L.width:.1f} in, {len(L.wall)} wall segments, {len(L.rib_pieces)} ribs{note}")
+    word = letters.build_project.word
+    note = f" (whole word scaled to {word.scale:.0%} to fit the sheets)" if word.scale < 1 else ""
+    print(f"{word.source.name}: {word.height:.1f} in tall overall{note}")
+    for g in word.glyphs:
+        segs = sum(len(L.wall) for L in g.parts)
+        ribs = sum(len(L.rib_pieces) for L in g.parts)
+        print(f"{g.ch}: {g.height:.1f} x {g.width:.1f} in, {segs} wall segments, {ribs} ribs")
+    warns = word.warnings()
+    if warns:
+        print(f"{len(warns)} warnings:")
+        for w in warns:
+            print("  " + w)
     print(folder)
     return 0
 
