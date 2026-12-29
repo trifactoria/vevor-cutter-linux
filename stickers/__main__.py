@@ -1,4 +1,4 @@
-"""vevor-stickers CLI: cutout, sheet, jars, nouveau, trace, combine."""
+"""vevor-stickers CLI: cutout, sheet, jars, nouveau, trace, leaves, combine."""
 import argparse
 import sys
 
@@ -71,6 +71,24 @@ def main(argv=None):
     t.add_argument("--overwrite", action="store_true")
     t.add_argument("--blank-preview", action="store_true")
 
+    lv = sub.add_parser("leaves", help="leaf-shaped cardstock hang tags from sheets of leaf pictures "
+                                       "(split, find the blank plate, name on it, stem hole)")
+    lv.add_argument("sheets", nargs="+", help="leaf sheet pictures (3 columns x 2 rows)")
+    lv.add_argument("--names", help="tag names, comma-separated")
+    lv.add_argument("--names-file", help="one tag name per line")
+    lv.add_argument("--leaf-names", help="leaf types in sheet order, row-major, comma-separated "
+                    "(default: a table for leaves-a.png / leaves-b.png)")
+    lv.add_argument("--width-in", type=float, default=1.8, help="printed width of a leaf (default 1.8)")
+    lv.add_argument("--max-height-in", type=float, default=3.0, help="narrow leaves shrink to this height (default 3)")
+    lv.add_argument("--font", help="TTF file for the names (default Fondamento)")
+    lv.add_argument("--paper", default="cardstock-65lb", help="paper type (default cardstock-65lb)")
+    lv.add_argument("--name", default="Leaf tags (AI sheets)")
+    lv.add_argument("--slug", default="leaf-tags-ai-sheets")
+    lv.add_argument("--jobs-dir")
+    lv.add_argument("--date")
+    lv.add_argument("--overwrite", action="store_true")
+    lv.add_argument("--blank-preview", action="store_true")
+
     m = sub.add_parser("combine", help="copy existing job folders into one multi-page project "
                                        "(the originals stay)")
     m.add_argument("jobs", nargs="+", help="job folders, one page each")
@@ -90,6 +108,13 @@ def main(argv=None):
             from . import trace
             trace.make_project(a.images, a.copies, a.width_in, a.paper, a.border, a.name, a.slug,
                                a.jobs_dir, a.date, a.overwrite, a.blank_preview)
+            return 0
+        if a.cmd == "leaves":
+            from . import leaves
+            leaves.make_project(a.sheets, leaves.read_names(a.names, a.names_file),
+                                [x.strip() for x in a.leaf_names.split(",") if x.strip()] if a.leaf_names else None,
+                                a.width_in, a.font, a.paper, a.max_height_in, a.name, a.slug, a.jobs_dir,
+                                a.date, a.overwrite, a.blank_preview)
             return 0
         if a.cmd == "combine":
             import datetime
