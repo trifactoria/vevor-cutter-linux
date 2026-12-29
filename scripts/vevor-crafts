@@ -4,7 +4,7 @@
 #   vevor-crafts flexagon       trihexaflexagons
 #   vevor-crafts dodeca         dodecahedron ornament
 #   vevor-crafts all            all of them
-#   vevor-crafts letters TEXT   big 3D paper letters (A-Z, 0-9)
+#   vevor-crafts letters TEXT   big 3D paper letters (--font FILE.ttf for any font)
 #   vevor-crafts roles          image roles for ~/.config/vevor-crafts/images.json
 # Add --synthetic to use drawn stand-in images.  Never talks to the cutter.
 set -euo pipefail
@@ -17,7 +17,7 @@ if python3 -c "import PIL, numpy, cv2" >/dev/null 2>&1; then
   exec python3 -m crafts "$@"
 fi
 if command -v uv >/dev/null 2>&1; then
-  exec uv run --no-project --quiet --with pillow --with numpy --with opencv-python-headless python -m crafts "$@"
+  exec uv run --no-project --quiet --with pillow --with numpy --with opencv-python-headless --with fonttools python -m crafts "$@"
 fi
 echo "vevor-crafts: needs Pillow, numpy and OpenCV (python3-pil python3-numpy python3-opencv) or uv." >&2
 exit 1

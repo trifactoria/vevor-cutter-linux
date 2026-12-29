@@ -78,12 +78,19 @@ optical eye, no contour-cut support) from Linux.
 - `crafts/`: `vevor-crafts`, paper crafts as print-and-cut jobs (see
   `crafts/README.md`). Images and texts come from the user's own config
   directory, never from the repo.
-- `crafts/letters.py` + `letterparts.py`: `vevor-crafts letters TEXT`, large 3D paper letters (A-Z, 0-9;
-  Poppins Bold OFL in `crafts/fonts/`, outlines in `letter_glyphs.json` from
-  `scripts/make-letter-glyphs.py`). Per letter a page group (`group` / `group_title` page keys: the page
-  grid picks a group first): front, mirrored back, wall strips (segments <= 8.7 in, V-notch tabs) and
-  ribs on cardstock sheets. `docs/paper-letters.md`, tests `tests/test_crafts_letters.py`, picture
-  `scripts/letters-contact-sheet.py`.
+- `crafts/letters.py` + `letterparts.py` + `fontglyphs.py` + `thinfeat.py`: `vevor-crafts letters TEXT
+  [--font F.ttf]`, large 3D paper letters from any font (fontTools reads the outlines; no `--font` = the
+  bundled Poppins Bold capitals in `letter_glyphs.json` from `scripts/make-letter-glyphs.py`; Shrikhand
+  OFL also in `crafts/fonts/`). `letters.Word`: one scale for the whole word (descender to top =
+  `--height`, shrinks as a whole to fit a sheet), case kept, glyph parts (`group_parts`). Thin parts
+  below `--min-feature` (7 mm at final size) are thickened, trimmed or listed (`--thin`, raster
+  morphology on OpenCV, no shapely). Per glyph a page group (`group` / `group_title` page keys: the
+  page grid picks a group first): front, mirrored back (`cardstock-80lb`), wall strips (segments <=
+  8.7 in, V-notch tabs; tight inside curves < 0.2 in: no tab, a fold) and ribs (`cardstock-100lb`).
+  Depth default 1.5 in. Job folder also has `word-preview.png`, `word-assembled.png`,
+  `thin-features.png`, `warnings` in job.json. `docs/paper-letters.md`, tests
+  `tests/test_crafts_letters.py` and `tests/test_crafts_fontletters.py` (neutral word "Hay"),
+  pictures `scripts/letters-font-pictures.py [WORD] [OUT]` and `scripts/letters-contact-sheet.py`.
 - Cutter facts used by pnc: usblp (`/dev/usb/lp*`) gives EIO, so raw libusb
   is used (interface 0, bulk OUT 0x02). There's no position readback, and the
   position survives reconnects. Machine +X is paper feed (down the page) and
@@ -95,7 +102,7 @@ optical eye, no contour-cut support) from Linux.
   `libusb-1.0-0-dev`; it also copies the binary to `~/.local/bin`).
 - Inkcut venv: `./scripts/setup-inkcut.sh` then the two patch scripts
   (`./scripts/install.sh` does everything, including sudo steps).
-- Unit tests, pure Python, no Qt or Inkcut (calibration, pnc, stickers, crafts, ~25 s; pnc
+- Unit tests, pure Python, no Qt or Inkcut (calibration, pnc, stickers, crafts, ~5 min; pnc
   tests use `SimulatedCutter` and a fake `usb` module, never the device):
   `python3 -m unittest discover -s tests -v`
 - pnc demo job (made-up stickers): `scripts/generate-pnc-demo.py` writes

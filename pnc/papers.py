@@ -30,6 +30,12 @@ PAPERS = {
         "load": "Print first, then load the printed cardstock face up, top edge first.",
         "cut": "through", "depth": THROUGH, "seam": False, "print": True,
     },
+    "cardstock-100lb": {
+        "label": "Cover stock 100 lb",
+        "detail": "Letter cover stock, 100 lb (270 g/m²)",
+        "load": "Print first, then load the printed cover stock face up, top edge first.",
+        "cut": "through", "depth": THROUGH, "seam": False, "print": True,
+    },
     "plain": {
         "label": "Plain paper",
         "detail": "Letter copy paper",
