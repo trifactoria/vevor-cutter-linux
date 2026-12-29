@@ -1,4 +1,4 @@
-"""vevor-stickers CLI: cutout, sheet, jars."""
+"""vevor-stickers CLI: cutout, sheet, jars, nouveau, trace, combine."""
 import argparse
 import sys
 
@@ -56,6 +56,21 @@ def main(argv=None):
                    "project folder (other pages are left alone)")
     n.add_argument("--styles", default="leafup", help="with --add-to: tag styles to add (default leafup)")
 
+    t = sub.add_parser("trace", help="pictures (flat art on a white background) to print-and-cut sticker "
+                                     "jobs: the cut line is traced from the picture")
+    t.add_argument("images", nargs="+")
+    t.add_argument("--copies", type=int, default=1, help="copies of each picture nested on its sheet")
+    t.add_argument("--width-in", type=float, default=2.5, help="printed width of the picture (default 2.5)")
+    t.add_argument("--paper", default="labels", choices=["labels", "cardstock", "vinyl"])
+    t.add_argument("--border", type=float, default=1.5, metavar="MM",
+                   help="white margin between the art and the cut line (default 1.5)")
+    t.add_argument("--name", default="Image stickers")
+    t.add_argument("--slug", default="image-stickers")
+    t.add_argument("--jobs-dir")
+    t.add_argument("--date")
+    t.add_argument("--overwrite", action="store_true")
+    t.add_argument("--blank-preview", action="store_true")
+
     m = sub.add_parser("combine", help="copy existing job folders into one multi-page project "
                                        "(the originals stay)")
     m.add_argument("jobs", nargs="+", help="job folders, one page each")
@@ -70,6 +85,11 @@ def main(argv=None):
         if a.cmd == "cutout":
             model = a.model or ("birefnet-portrait" if a.portrait else "birefnet-general")
             C.run(a.photos, a.out, model=model)
+            return 0
+        if a.cmd == "trace":
+            from . import trace
+            trace.make_project(a.images, a.copies, a.width_in, a.paper, a.border, a.name, a.slug,
+                               a.jobs_dir, a.date, a.overwrite, a.blank_preview)
             return 0
         if a.cmd == "combine":
             import datetime

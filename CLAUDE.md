@@ -75,6 +75,13 @@ optical eye, no contour-cut support) from Linux.
   5 x 10 mm, `cardstock-65lb`, no seam check: `layout.check_paths(seam=False)`,
   `write_project(paper=)`). `docs/hang-tags.md`, tests `tests/test_nouveau.py`, picture
   `scripts/nouveau-contact-sheet.py`.
+- `stickers/trace.py`: `vevor-stickers trace IMAGE... [--copies N] [--width-in W] [--paper labels|cardstock|vinyl]
+  [--border MM]`: a picture of flat art on a white background to a multi-page project (one page per picture):
+  the art is everything not background-coloured and joined to the picture's edge (OpenCV, no models), islands
+  filled (real holes >= 6 mm wide and 60 mm2 kept), smoothed, grown by the border, Douglas-Peucker. Detached pieces:
+  `Traced.n_outer` (nest.footprint fills them all). Vinyl pages: no marks, no print.pdf. `docs/image-stickers.md`,
+  tests `tests/test_trace.py` (synthetic pictures; the six sample pictures from `$VEVOR_TRACE_PICTURES` if present),
+  before/after pictures `scripts/trace-pictures.py IMAGE_DIR OUT_DIR`.
 - `crafts/`: `vevor-crafts`, paper crafts as print-and-cut jobs (see
   `crafts/README.md`). Images and texts come from the user's own config
   directory, never from the repo.
