@@ -37,17 +37,18 @@ def _pool(mask):
     return mask.reshape(hh // G, G, ww // G, G).max(axis=(1, 3)).astype(np.uint8)
 
 
-def blocked_cells(marks=L.MARKS_IN):
-    """Cells a cut path must not touch: margins, seam band, mark keep-outs."""
+def blocked_cells(marks=L.MARKS_IN, seam=True):
+    """Cells a cut path must not touch: margins, seam band (label sheets), mark keep-outs."""
     f = np.zeros((L.H, L.W), np.uint8)
     m = int(round(L.MARGIN_IN * L.DPI)) + 2
     f[:m] = 1
     f[L.H - m:] = 1
     f[:, :m] = 1
     f[:, L.W - m:] = 1
-    seam = int(round(L.SEAM_IN * L.DPI))
-    s = int(round(L.SEAM_CLEAR_IN * L.DPI)) + 2
-    f[seam - s:seam + s + 1, :] = 1
+    if seam:
+        sm = int(round(L.SEAM_IN * L.DPI))
+        s = int(round(L.SEAM_CLEAR_IN * L.DPI)) + 2
+        f[sm - s:sm + s + 1, :] = 1
     for mx, my in marks:
         cv2.circle(f, (int(round(mx * L.DPI)), int(round(my * L.DPI))),
                    int(round(L.MARK_CLEAR_IN * L.DPI)) + 2, 1, -1)
@@ -56,14 +57,16 @@ def blocked_cells(marks=L.MARKS_IN):
 
 def footprint(sticker):
     f = np.zeros((sticker.height, sticker.width), np.uint8)
-    cv2.fillPoly(f, [sticker.outer.astype(np.int32)], 1)
-    cv2.polylines(f, [sticker.outer.astype(np.int32)], True, 1, 3)
+    # a sticker made of several detached pieces lists them first (n_outer)
+    for o in sticker.paths[:getattr(sticker, "n_outer", 1)]:
+        cv2.fillPoly(f, [o.astype(np.int32)], 1)
+        cv2.polylines(f, [o.astype(np.int32)], True, 1, 3)
     return _pool(f)
 
 
-def pack(stickers, marks=L.MARKS_IN):
+def pack(stickers, marks=L.MARKS_IN, seam=True):
     """First-fit, biggest first, top to bottom; returns a list of pages (lists of Placed)."""
-    base = blocked_cells(marks)
+    base = blocked_cells(marks, seam)
     gh, gw = base.shape
     grow = np.ones((2 * GAP_CELLS + 1,) * 2, np.uint8)
     order = sorted(range(len(stickers)), key=lambda i: -(stickers[i].width * stickers[i].height))

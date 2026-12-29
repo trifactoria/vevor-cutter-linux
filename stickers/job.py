@@ -47,38 +47,38 @@ def draw_cross(d, cx, cy):
     d.line([(cx, cy - arm), (cx, cy + arm)], fill="black", width=L.MARK_LINE_PX)
 
 
-def render_print(placed):
+def render_print(placed, marks=L.MARKS_IN):
     """The letter page to print: art, white borders and the crosshairs; no cut lines."""
     pg = Image.new("RGB", (L.W, L.H), "white")
     for p in placed:
         pg.paste(p.sticker.image, (p.x, p.y), p.sticker.image)
     d = ImageDraw.Draw(pg)
-    for mx, my in L.MARKS_IN:
+    for mx, my in marks:
         draw_cross(d, int(round(mx * L.DPI)), int(round(my * L.DPI)))
     return pg
 
 
-def render_preview(page, paths_in, scale=0.5, seam=True):
+def render_preview(page, paths_in, scale=0.5, seam=True, marks=L.MARKS_IN):
     """The print (or a white page, if page is None) with the cut lines and the seam drawn on it."""
     w, h = int(L.W * scale), int(L.H * scale)
     if page is None:
         im = Image.new("RGB", (L.W, L.H), "white")
         d0 = ImageDraw.Draw(im)
-        for mx, my in L.MARKS_IN:
+        for mx, my in marks:
             draw_cross(d0, int(round(mx * L.DPI)), int(round(my * L.DPI)))
         page = im
     im = page.resize((w, h), Image.LANCZOS).convert("RGBA")
     k = L.DPI * scale
     ov = Image.new("RGBA", im.size, (0, 0, 0, 0))
     d = ImageDraw.Draw(ov)
-    seam = L.SEAM_IN * k
+    sy = L.SEAM_IN * k
     band = L.SEAM_CLEAR_IN * k
     if seam:
-        d.rectangle([0, seam - band, w, seam + band], fill=(255, 220, 0, 55))
+        d.rectangle([0, sy - band, w, sy + band], fill=(255, 220, 0, 55))
         for x in range(0, w, 12):
-            d.line([(x, seam), (x + 6, seam)], fill=(200, 130, 0, 255), width=1)
-        d.text((6, seam - band + 2), "seam 5.5 in (no cuts within 0.3 in)", fill=(160, 100, 0, 255))
-    for mx, my in L.MARKS_IN:
+            d.line([(x, sy), (x + 6, sy)], fill=(200, 130, 0, 255), width=1)
+        d.text((6, sy - band + 2), "seam 5.5 in (no cuts within 0.3 in)", fill=(160, 100, 0, 255))
+    for mx, my in marks:
         d.ellipse([mx * k - L.MARK_CLEAR_IN * k, my * k - L.MARK_CLEAR_IN * k,
                    mx * k + L.MARK_CLEAR_IN * k, my * k + L.MARK_CLEAR_IN * k],
                   outline=(0, 90, 255, 120), width=1)
@@ -88,36 +88,39 @@ def render_preview(page, paths_in, scale=0.5, seam=True):
     return Image.alpha_composite(im, ov).convert("RGB")
 
 
-def cut_svg(paths_in):
+def cut_svg(paths_in, marks_in=L.MARKS_IN):
     f = lambda v: f"{v:.4f}"
-    marks = ", ".join(f"({a:.2f},{b:.2f})" for a, b in L.MARKS_IN)
     out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{L.PAGE_W_IN}in" height="{L.PAGE_H_IN}in" '
-           f'viewBox="0 0 {L.PAGE_W_IN} {L.PAGE_H_IN}">',
-           f"<!-- registration crosshair centres (in): {marks} -->"]
+           f'viewBox="0 0 {L.PAGE_W_IN} {L.PAGE_H_IN}">']
+    if marks_in:
+        out.append("<!-- registration crosshair centres (in): "
+                   + ", ".join(f"({a:.2f},{b:.2f})" for a, b in marks_in) + " -->")
     for p in paths_in:
         out.append('<path fill="none" stroke="red" stroke-width="0.01" d="M'
                    + " L".join(f"{f(x)},{f(y)}" for x, y in p) + ' Z"/>')
     arm = L.MARK_ARM_IN
-    for mx, my in L.MARKS_IN:
+    for mx, my in marks_in:
         out.append(f'<path fill="none" stroke="blue" stroke-width="0.01" d="M{mx - arm:.3f},{my:.3f} '
                    f'H{mx + arm:.3f} M{mx:.3f},{my - arm:.3f} V{my + arm:.3f}"/>')
     out.append("</svg>")
     return "\n".join(out) + "\n"
 
 
-def write_page_files(folder, name, placed, blank_preview=False, seam=True):
+def write_page_files(folder, name, placed, blank_preview=False, seam=True, marks=L.MARKS_IN):
     """Check one page and write print.pdf, cut.svg and preview.png into folder.
-    Raises LayoutError if a hard check fails.  Returns the paths (inches)."""
+    Raises LayoutError if a hard check fails.  Returns the paths (inches).
+    marks=() is a vinyl page: no crosshairs and no print.pdf."""
     paths = page_paths_in(placed)
-    problems = L.check_paths(paths, seam=seam)
+    problems = L.check_paths(paths, marks=marks, seam=seam)
     if problems:
         raise LayoutError(f"{name}: " + "; ".join(problems))
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
-    page = render_print(placed)
-    page.save(folder / "print.pdf", "PDF", resolution=float(L.DPI))
-    (folder / "cut.svg").write_text(cut_svg(paths))
-    render_preview(None if blank_preview else page, paths, seam=seam).save(folder / "preview.png")
+    page = render_print(placed, marks)
+    if marks:
+        page.save(folder / "print.pdf", "PDF", resolution=float(L.DPI))
+    (folder / "cut.svg").write_text(cut_svg(paths, marks))
+    render_preview(None if blank_preview else page, paths, seam=seam, marks=marks).save(folder / "preview.png")
     return paths
 
 
@@ -140,10 +143,13 @@ def write_job(folder, name, placed, notes="", created=None, blank_preview=False,
 
 def page_entry(pid, title, files, stickers, description="", steps=None, paper="labels-2x-half-letter"):
     """One `pages` item of job.json; files are relative to the project folder."""
-    return {"id": pid, "title": title, "description": description, "paper": paper,
-            "cut": f"{files}/cut.svg", "print": f"{files}/print.pdf", "preview": f"{files}/preview.png",
-            "stickers": stickers, "marks_in": [list(m) for m in L.MARKS_IN],
-            "steps": list(steps or STICKER_STEPS)}
+    e = {"id": pid, "title": title, "description": description, "paper": paper,
+         "cut": f"{files}/cut.svg", "print": f"{files}/print.pdf", "preview": f"{files}/preview.png",
+         "stickers": stickers, "marks_in": [list(m) for m in L.MARKS_IN],
+         "steps": list(steps or STICKER_STEPS)}
+    if paper == "vinyl":                     # nothing to print, no marks
+        del e["print"], e["marks_in"]
+    return e
 
 
 def write_project(folder, name, pages, description="", notes="", created=None, blank_preview=False,
@@ -161,7 +167,7 @@ def write_project(folder, name, pages, description="", notes="", created=None, b
     entries = []
     for pid, title, placed, desc in pages:
         write_page_files(folder / "pages" / pid, f"{name} / {title}", placed, blank_preview,
-                         seam=paper.startswith("labels"))
+                         seam=paper.startswith("labels"), marks=() if paper == "vinyl" else L.MARKS_IN)
         entries.append(page_entry(pid, title, f"pages/{pid}", len(placed), desc, steps, paper))
     job = {"name": name, "created": created.isoformat(), "page": "letter",
            "labels": "2x-half-letter" if paper.startswith("labels") else "none",
