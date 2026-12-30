@@ -2,11 +2,122 @@
 
 Software for driving a VEVOR SK720T USB vinyl cutter from Linux. The cutter has no optical eye, so the main workflow is print-and-cut: print a sheet with registration crosshairs, line the blade tip up on them from a local web page, and cut around your stickers.
 
-- **Print and cut** (`vevor-pnc`): register a printed sheet by hand and cut it.
-- **Sticker sheets** (`vevor-stickers`): turn images into print-and-cut job folders.
-- **Crafts** (`vevor-crafts`): pop-up cards, flexagons and ornaments as print-and-cut jobs.
-- **Phone**: the same page on your phone over your tailnet (`scripts/install-pnc-phone.sh`).
-- **Inkcut route** (older, legacy): a native USB HPGL sender plus patches that add a `VEVOR USB` transport and a calibration wizard to Inkcut. The Quick Start below sets this route up; for print and cut, `scripts/install-pnc.sh` is enough (see "Print and cut stickers").
+Three programs, one workflow. The **makers** (`vevor-stickers`, `vevor-crafts`) write a *job folder* (a print file, the cut lines and a preview) into `~/Stickers/jobs/` (or `$VEVOR_JOBS_DIR`). **`vevor-pnc`** opens those folders in a local web page: print, register the crosshairs, cut.
+
+The older Inkcut route (a native USB HPGL sender plus Inkcut patches) still works but gets no new features; it is described [further down](#legacy-inkcut-route). For print and cut you only need `scripts/install-pnc.sh`.
+
+All the pictures below are made from the demo data in this repo (made-up shapes, drawn stand-in patterns), with a simulated cutter and a fake printer. No real cutter or printer was involved.
+
+## Contents
+
+- [The tour](#the-tour): [print and cut](#print-and-cut-vevor-pnc) · [calibrate size](#calibrate-size) · [stickers and labels](#stickers-labels-and-hang-tags-vevor-stickers) · [3D paper letters](#3d-paper-letters-vevor-crafts-letters) · [canvas stencils](#canvas-stencils)
+- [Install and requirements](#requirements) · [Print and cut in detail](#print-and-cut-stickers) · [Sticker sheets in detail](#make-sticker-sheets) · [Crafts](#crafts)
+- [Legacy Inkcut route](#legacy-inkcut-route) · [Troubleshooting](#troubleshooting)
+
+## The tour
+
+### Print and cut (`vevor-pnc`)
+
+The SK720T has no optical eye, so you register a printed sheet by hand: jog the blade onto the printed crosshairs, and the tool works out where the page sits. The page also runs a **vinyl** mode (any SVG at true size, no printing) and a simulator. One-time install (no sudo; the second line, once, makes the USB device writable):
+
+```bash
+./scripts/install-pnc.sh && ./scripts/setup-udev.sh
+VEVOR_JOBS_DIR=test-svg/jobs vevor-pnc serve --sim --print-dry-run   # try it with the demo jobs, no cutter, no printer
+vevor-pnc serve                                                      # the real thing: http://127.0.0.1:8765
+```
+
+![the projects page: one card per job folder, plus built-in tools](docs/img/readme-pnc-library.png)
+
+A card opens the project page: paper to load, steps, **Print**, **Open folder** and **Cut →** (guided steps: load, connect, arrows, register, cut; Stop is always on screen while the blade moves).
+
+![a project page](docs/img/readme-pnc-project.png)
+
+A project can have **several pages** (for example one 3D letter: front, back, wall strips, ribs). The page picker groups them, and the badges show which sheets were already **printed** and **cut** (kept in `pnc-state.json` in the job folder). Phone-sized view (the page also works on a phone over your tailnet, see [From your phone](#from-your-phone-tailnet-only)):
+
+<img src="docs/img/readme-pnc-page-picker.png" width="320" alt="page picker with printed and cut badges">
+
+`vevor-pnc simulate JOB --fake "rot=1.5,dx=20,dy=15" --out DIR` runs the whole pipeline on a fake sheet placement and draws what would be cut (red) over the SVG (blue); it writes `job.hpgl`, `preview.png` and `report.json` into `DIR`.
+
+![simulated cut](docs/img/readme-pnc-simulate.png)
+
+Output: the cutter itself; settings in `~/.config/vevor-pnc/config.json`, logs in `~/.local/state/vevor-pnc/`. More: [Print and cut stickers](#print-and-cut-stickers), [docs/print-and-cut.md](docs/print-and-cut.md).
+
+### Calibrate size
+
+Cuts came out slightly stretched or skewed because the two axes have a slightly different scale. The built-in **Calibrate size** project prints a sheet with four crosshairs and a 100 mm square; you register all four marks in **Full** mode and the tool saves X scale, Y scale and skew as `true_size_calibration`. Vinyl jobs then come out at true size and square. No ruler needed (an optional ruler check refines it).
+
+```bash
+vevor-pnc serve            # Projects > Tools > Calibrate size > Print, then Cut →
+```
+
+![Calibrate size, with the saved values](docs/img/readme-pnc-calibrate-size.png)
+
+Output: `true_size_calibration` in `~/.config/vevor-pnc/config.json`. More: [Calibrate size (once)](#calibrate-size-once).
+
+### Stickers, labels and hang tags (`vevor-stickers`)
+
+Turns pictures into print-and-cut job folders: it cuts out the subject, adds a border and a smooth cut line, and nests the pieces on a letter sheet (two half-letter labels, or cardstock for tags) clear of the crosshairs and the seam.
+
+```bash
+./scripts/vevor-stickers sheet spec.toml                    # stickers from cutouts (see "Make sticker sheets")
+./scripts/vevor-stickers jars "Lentils:lentil" "Oats:oat"   # pantry jar labels, 8 per sheet
+./scripts/vevor-stickers jars --styles art                  # ten shaped label styles
+./scripts/vevor-stickers nouveau labels                     # Art Nouveau jar labels (6 pages)
+./scripts/vevor-stickers nouveau tags                       # cardstock hang tags (6 pages)
+./scripts/vevor-stickers trace art.png --paper vinyl        # flat art on white: cut line traced from the picture
+./scripts/vevor-stickers collection SHEET.png               # a sheet of decorative pieces to label projects
+```
+
+A demo sticker sheet (made-up shapes; `scripts/generate-stickers-demo.py` writes the files):
+
+<img src="docs/img/readme-stickers-demo.png" width="360" alt="demo sticker sheet with cut lines">
+
+Shaped jar labels (`jars --styles art`):
+
+![shaped jar labels](docs/img/readme-jar-labels.png)
+
+Labels cut from a sheet of decorative pieces (`collection`; the picture is made from a stand-in sheet), and the same pieces as cardstock hang tags with twine holes:
+
+![label collection](docs/img/readme-collection.png)
+
+<img src="docs/img/readme-hang-tags.png" width="360" alt="hang tags with twine holes">
+
+Output: one folder per job in `~/Stickers/jobs/<YYYY-MM-DD>-<slug>/` with `job.json`, `print.pdf`, `cut.svg` and `preview.png`; open it in `vevor-pnc`. More: [Make sticker sheets](#make-sticker-sheets), [docs/image-stickers.md](docs/image-stickers.md), [docs/collection-labels.md](docs/collection-labels.md), [docs/hang-tags.md](docs/hang-tags.md), [docs/leaf-labels.md](docs/leaf-labels.md).
+
+### 3D paper letters (`vevor-crafts letters`)
+
+Big hollow letters from cardstock, in any font: a front face, a mirrored back, wall strips and ribs per letter, with glue tabs (flaps on straight runs, V-cut teeth on curves) and optional flat bottoms so a letter stands up. The word can carry a printed pattern (`--pattern IMAGE`) with duplex guides on the back, and every letter gets assembly pages with a map and step pictures. The paper is **cardstock** (80 lb for the faces, 100 lb cover for walls and ribs), so these cut all the way through.
+
+```bash
+./scripts/vevor-crafts letters Hay                                   # bundled Poppins Bold, default 1.5 in depth
+./scripts/vevor-crafts letters CURLY --font crafts/fonts/Shrikhand-Regular.ttf --flat-base   # standing letters
+./scripts/vevor-crafts letters CURLY --font F.ttf --pattern my-picture.png --duplex long      # printed pattern, guides on the back
+./scripts/vevor-crafts letters --instructions-only FOLDER            # rewrite only the instruction PDFs
+```
+
+Each print sheet has the guides (outlines, hatched glue tabs, fold lines, piece names) on its back, shown here beside the clean front (the pattern is a drawn stand-in):
+
+![front and back of a wall-strip sheet](docs/img/readme-letters-duplex.png)
+
+With `--flat-base` each letter stands on its own base plate (the picture is the assembled word, cabinet view):
+
+![standing letters](docs/img/readme-letters-flatbase.png)
+
+Per letter, `instructions-<letter>.pdf` lists every piece with a checklist, then a map and the steps; the first page of the L:
+
+<img src="docs/img/readme-letters-instructions.png" width="400" alt="instructions page: the pieces of the letter L">
+
+Glue tabs, `--tabs classic` above and the default `--tabs v` below (V-cut teeth along curves, no tab where the face flaps glue):
+
+![classic and V tabs](docs/img/readme-letters-tabs.png)
+
+Output: `~/Stickers/jobs/<date>-paper-letters-<word>/` with `job.json` (one page per sheet, grouped by letter), `pages/`, `instructions.pdf`, one `instructions-<letter>.pdf` per letter, `word-preview.png`, `word-assembled.png` and `thin-features.png`. Open it in `vevor-pnc`: pick a letter in the page picker, print its sheets, cut them. Notes from the tests: with the default Poppins font `--flat-base` currently stops with "glue tab ... reaches out of the letter" and mixed-case words such as `Curly` in Shrikhand stop with "base corners are not on the outer contour"; capitals in Shrikhand and `Hay` in Shrikhand work. More: [docs/paper-letters.md](docs/paper-letters.md), [docs/duplex-and-printing.md](docs/duplex-and-printing.md), [crafts/README.md](crafts/README.md). The same tool also makes a pop-up card, flexagons and a dodecahedron ornament (see [Crafts](#crafts)).
+
+### Canvas stencils
+
+`vevor-stickers canvas DRAWING.jpg` traces a photo of a pencil outline drawing of three canvases side by side and writes a vinyl project of low-tack stencil vinyl, one page per stencil (water lines, stars, foam), plus renders of the painted canvases and an `instructions.pdf`. It lives on the branch `vevor-linux-cutter-canvas` (`stickers/canvas.py`, `docs/canvas-stencils.md` there) and is **not on `main` yet**, and it needs the user's own drawing as input, so this README has no picture for it. Once the branch is merged, add one of its pictures here.
+
+## Supported cutter
 
 The code currently hard-codes the tested cutter USB ID:
 
@@ -18,9 +129,9 @@ That ID is listed in [config/cutters.conf](config/cutters.conf). Other HPGL cutt
 
 ## What Is Included
 
-- `vevor-pnc`: print-and-cut tool (`scripts/install-pnc.sh`, see "Print and cut stickers").
-- `vevor-stickers` and `vevor-crafts`: job makers for sticker sheets and paper crafts.
-- `vevor-cut`: a C program that sends HPGL directly to the cutter with `libusb`.
+- `vevor-pnc`: print-and-cut and vinyl tool (`scripts/install-pnc.sh`, see "Print and cut stickers"), also from a phone.
+- `vevor-stickers` and `vevor-crafts`: job makers for sticker sheets, labels, hang tags, paper crafts and 3D paper letters.
+- `vevor-cut` (legacy route): a C program that sends HPGL directly to the cutter with `libusb`.
 - Inkcut setup: scripts that create `.venv-inkcut` and install `inkcut==2.1.7`.
 - Inkcut patches: a `VEVOR USB` connection that spools HPGL to
   `vevor-cut`, plus a profile-aware three-cut `Device > Calibrate...` wizard.
@@ -55,7 +166,11 @@ command -v uv || curl -LsSf https://astral.sh/uv/install.sh | sh
 
 If the `uv` installer updates your shell startup files, open a new shell or source the file it prints before continuing.
 
-## Quick Start
+## Legacy Inkcut route
+
+This part (Quick Start through Calibration) sets up and uses the older Inkcut route. Skip it if you only want print and cut.
+
+### Quick Start
 
 Clone the repository:
 
@@ -716,12 +831,14 @@ images, the spec and the job; no photos):
 ## Crafts
 
 `vevor-crafts` makes letter-size print-and-cut jobs for paper crafts: a pop-up
-card with a cover sticker sheet, trihexaflexagons and a dodecahedron ornament.
+card with a cover sticker sheet, trihexaflexagons and a dodecahedron ornament,
+and large 3D paper letters (see [3D paper letters](#3d-paper-letters-vevor-crafts-letters)).
 
 ```bash
 scripts/vevor-crafts card-xmas
 scripts/vevor-crafts flexagon
 scripts/vevor-crafts dodeca
+scripts/vevor-crafts letters Hay        # 3D paper letters
 scripts/vevor-crafts all --synthetic --out /tmp/demo   # drawn stand-ins, no photos
 ```
 
@@ -748,17 +865,21 @@ calibration-hpgl/
   generated Cut 1, Cut 2, and Cut 3 preprocessed HPGL
 
 docs/
-  calibration procedure and audit, print-and-cut design, hardware tests
+  calibration procedure and audit, print-and-cut design, hardware tests, one guide per
+  maker (labels, hang tags, trace, leaves, collection, paper letters, duplex printing);
+  img/ holds the pictures in this README (readme-*.png) and in the guides
 
 pnc/
   vevor-pnc: print-and-cut and vinyl (SVG parsing, affine, true size, toolpath, HPGL,
   pyusb transport, web page); builtin/ holds the Calibrate size and test-square projects
 
 stickers/
-  vevor-stickers: photos to print-and-cut job folders (cutout, outlines, nesting, checks)
+  vevor-stickers: pictures to print-and-cut job folders (cutout, outlines, nesting, checks,
+  jar labels, Nouveau labels and hang tags, trace, leaves, collection)
 
 crafts/
-  vevor-crafts: pop-up card, flexagons, dodecahedron ornament as print-and-cut jobs
+  vevor-crafts: pop-up card, flexagons, dodecahedron ornament, 3D paper letters as
+  print-and-cut jobs
 
 tests/
   unit tests for the calibration modules, pnc and stickers (python3 -m unittest discover -s tests)
