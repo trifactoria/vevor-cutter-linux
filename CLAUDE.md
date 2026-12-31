@@ -103,6 +103,24 @@ optical eye, no contour-cut support) from Linux.
   a 9 mm ear when there is no room; four projects now (by shape, mixed set with extra "with twine holes" pages,
   lid stickers, `nouveau-hang-tags` on cardstock). Tests `tests/test_collection.py` (CleanOutline, Twine),
   pictures `scripts/collection-clean-pictures.py`, `docs/collection-labels.md`.
+- `stickers/canvas.py` + `canvastrace.py`: `vevor-stickers canvas DRAWING.jpg [--mockup M.png] [--side auto|left|right]`:
+  painting stencils for three 11 x 14 in canvases (stars surfing a foam wave) TRACED from a photo of the pencil outline
+  drawing; nothing is redrawn (the user's bubbles keep their drawn size/shape/place: never replace them with drawn
+  circles or even them out). `canvastrace`: darkness = paper blur - pixel, 3 frame quads (corners in by half a stroke)
+  rectified to 11 in wide, lines (gaps <= `GAP_IN` joined), faces between lines (`CHANNEL_IN`), pencil -> nearest face,
+  roles by structure (top face sky, face bordered only by sky = star, under the sky = foam, rest water, thin curved
+  face along a bubble = accent crescent), `smooth_outline` (corners kept, shrink-compensated gaussian up to 8 mm,
+  point by point within `TOL_MM` 1 mm), `deviation` vs the pencil skeleton. `canvas`: `plan_layout` (traced side =
+  lower p99 deviation, other = exact mirror; middle window so foam top = 8.5 in; side window nudged by least squares so
+  the foam meets at the seams, remainder reported), `build_canvas` (faces -> raster, pencil lines in the water -> 4 mm
+  white, 2.5 mm blue strip between bubbles, mockup-style shading crescent in each whole traced bubble). Paints fixed
+  (sky = base coat, accent kept covered); `--mockup` only adds its clusters to report.json. Vinyl project, 9 pages
+  `<canvas>-<1 water|2 stars|3 foam>`: 12 x 15 in sheet, canvas centred (`SHEET_MARGIN_IN`), windows to the canvas edge
+  + `BLEED_IN` 0.25, 8 open corner ticks, 2 registration circles (`REG_IN`), sheet outline cut last; windows >= 2.5 mm,
+  pink trap 0.5 mm. `instructions.pdf`, `canvas-overlay-*.png` (red outlines on the drawing), `canvas-*.png`,
+  `report.json`. `docs/canvas-stencils.md`, tests `tests/test_canvas_stencils.py` (`demo_drawing()` with known shapes;
+  the real photo from `$VEVOR_CANVAS_DRAWING` (+ `$VEVOR_CANVAS_MOCKUP`) if set), pictures
+  `scripts/canvas-pictures.py OUT_DIR [DRAWING [MOCKUP]]` (docs/img from the stand-in only).
 - `crafts/`: `vevor-crafts`, paper crafts as print-and-cut jobs (see
   `crafts/README.md`). Images and texts come from the user's own config
   directory, never from the repo.

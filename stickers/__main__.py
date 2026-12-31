@@ -1,4 +1,4 @@
-"""vevor-stickers CLI: cutout, sheet, jars, nouveau, trace, leaves, collection, combine."""
+"""vevor-stickers CLI: cutout, sheet, jars, nouveau, trace, leaves, collection, canvas, combine."""
 import argparse
 import sys
 
@@ -116,6 +116,18 @@ def main(argv=None):
     co.add_argument("--overwrite", action="store_true")
     co.add_argument("--blank-preview", action="store_true")
 
+    cn = sub.add_parser("canvas", help="painting stencils (vinyl, 11 x 14 in) for three canvases traced from a "
+                                       "photo of the pencil drawing: stars over a foam wave")
+    cn.add_argument("drawing", help="photo of the outline drawing: three pencil frames side by side")
+    cn.add_argument("--mockup", help="flat-colour picture of the canvases (its colours go in the report)")
+    cn.add_argument("--side", choices=("auto", "left", "right"), default="auto",
+                    help="the side canvas to trace (the other is its mirror); auto: the one that traces cleaner")
+    cn.add_argument("--name", default="Canvases: stars on waves")
+    cn.add_argument("--slug", default="canvases-stars-on-waves")
+    cn.add_argument("--jobs-dir")
+    cn.add_argument("--date")
+    cn.add_argument("--overwrite", action="store_true")
+
     m = sub.add_parser("combine", help="copy existing job folders into one multi-page project "
                                        "(the originals stay)")
     m.add_argument("jobs", nargs="+", help="job folders, one page each")
@@ -135,6 +147,10 @@ def main(argv=None):
             from . import trace
             trace.make_project(a.images, a.copies, a.width_in, a.paper, a.border, a.name, a.slug,
                                a.jobs_dir, a.date, a.overwrite, a.blank_preview)
+            return 0
+        if a.cmd == "canvas":
+            from . import canvas
+            canvas.make(a.drawing, a.name, a.slug, a.jobs_dir, a.date, a.overwrite, mockup=a.mockup, side=a.side)
             return 0
         if a.cmd == "leaves":
             from . import leaves
