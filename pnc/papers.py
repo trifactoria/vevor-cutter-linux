@@ -42,6 +42,13 @@ PAPERS = {
         "load": "Print first, then load the printed sheet face up, top edge first.",
         "cut": "through", "depth": THROUGH, "seam": False, "print": True,
     },
+    "photo-glossy": {
+        "label": "Glossy photo paper",
+        "detail": "Letter glossy photo paper (thicker and heavier than sticker stock; cut-test first)",
+        "load": "Print first (photo quality, actual size), let the ink dry, then load the printed sheet "
+                "face up, top edge first. Cut the 1 in test square first and check it before the photos.",
+        "cut": "through", "depth": THROUGH, "seam": False, "print": True,
+    },
     "vinyl": {
         "label": "Vinyl",
         "detail": "Adhesive or heat-transfer vinyl (no printing, no marks)",

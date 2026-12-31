@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# vevor-photos launcher: cropped photos at true size to a print-and-cut job folder.
+#   vevor-photos LAYOUT.json [--bleed 0.03]
+#   vevor-photos --image FILE --size 4x6.125 [--copies N] [--bleed 0.03]
+set -euo pipefail
+
+SELF="$(readlink -f "${BASH_SOURCE[0]}")"
+ROOT="$(cd "$(dirname "$SELF")/.." && pwd)"
+export PYTHONPATH="$ROOT${PYTHONPATH:+:$PYTHONPATH}"
+
+if ! command -v uv >/dev/null 2>&1; then
+  echo "vevor-photos: uv not found; using python3 (needs numpy, Pillow)." >&2
+  exec python3 -m photos "$@"
+fi
+exec uv run --no-project --quiet --with numpy --with pillow python -m photos "$@"
