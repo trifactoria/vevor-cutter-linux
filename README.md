@@ -10,7 +10,7 @@ All the pictures below are made from the demo data in this repo (made-up shapes,
 
 ## Contents
 
-- [The tour](#the-tour): [print and cut](#print-and-cut-vevor-pnc) · [calibrate size](#calibrate-size) · [stickers and labels](#stickers-labels-and-hang-tags-vevor-stickers) · [3D paper letters](#3d-paper-letters-vevor-crafts-letters) · [canvas stencils](#canvas-stencils)
+- [The tour](#the-tour): [print and cut](#print-and-cut-vevor-pnc) · [calibrate size](#calibrate-size) · [stickers and labels](#stickers-labels-and-hang-tags-vevor-stickers) · [photos](#photos-at-frame-sizes-vevor-photos) · [3D paper letters](#3d-paper-letters-vevor-crafts-letters) · [canvas stencils](#canvas-stencils)
 - [Install and requirements](#requirements) · [Print and cut in detail](#print-and-cut-stickers) · [Sticker sheets in detail](#make-sticker-sheets) · [Crafts](#crafts)
 - [Legacy Inkcut route](#legacy-inkcut-route) · [Troubleshooting](#troubleshooting)
 
@@ -83,6 +83,22 @@ Labels cut from a sheet of decorative pieces (`collection`; the picture is made 
 <img src="docs/img/readme-hang-tags.png" width="360" alt="hang tags with twine holes">
 
 Output: one folder per job in `~/Stickers/jobs/<YYYY-MM-DD>-<slug>/` with `job.json`, `print.pdf`, `cut.svg` and `preview.png`; open it in `vevor-pnc`. More: [Make sticker sheets](#make-sticker-sheets), [docs/image-stickers.md](docs/image-stickers.md), [docs/collection-labels.md](docs/collection-labels.md), [docs/hang-tags.md](docs/hang-tags.md), [docs/leaf-labels.md](docs/leaf-labels.md).
+
+### Photos at frame sizes (`vevor-photos`)
+
+Already-cropped pictures placed on a letter sheet at their true size (PDF at 100 %, no resampling; a JPEG is embedded byte for byte, never upscaled) with a cut line round each one, plus a **1 x 1 in test square** cut in the margin (not printed). Same four crosshairs as the sticker sheets, so it registers like them. Paper type "Glossy photo paper": thicker and heavier than sticker stock and **not cut-tested yet**: cut the test square first and set blade depth and force on the machine.
+
+```bash
+./scripts/vevor-photos layout.json                         # {"paper": "letter", "pieces": [{"file": "crop.png", "w_in": 4, "h_in": 6.125, "x_in": 1, "y_in": 1.5, "corner_radius_in": 0}, ...]}
+./scripts/vevor-photos --image test.png --size 4x6.125     # centre-crops to that shape
+./scripts/vevor-photos layout.json --bleed 0.03            # printed picture runs 0.03 in past the cut line
+```
+
+`x_in`/`y_in` are optional (first free spot; explicit spots are refused if they touch a margin, a crosshair keep-out or another piece). The picture must already have the shape of `w_in` x `h_in`. With a bleed the picture is scaled up by `(w + 2 bleed) / w` so its edge lands on the bleed edge. `--no-test-square` leaves the square out. Pictures from placeholder images (`scripts/photos-pictures.py OUT_DIR`): print page, then the cut page (cut lines red), then with `--bleed 0.03` and rounded corners:
+
+<img src="docs/img/photos-print.png" width="220" alt="print page"> <img src="docs/img/photos-cut.png" width="220" alt="cut page"> <img src="docs/img/photos-bleed.png" width="220" alt="cut page with bleed and rounded corners">
+
+Output: `~/Stickers/jobs/<date>-photos/`; open it in `vevor-pnc` like any job (the job list shows every folder, there is no per-maker picker).
 
 ### 3D paper letters (`vevor-crafts letters`)
 

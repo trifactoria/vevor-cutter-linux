@@ -103,6 +103,10 @@ optical eye, no contour-cut support) from Linux.
   a 9 mm ear when there is no room; four projects now (by shape, mixed set with extra "with twine holes" pages,
   lid stickers, `nouveau-hang-tags` on cardstock). Tests `tests/test_collection.py` (CleanOutline, Twine),
   pictures `scripts/collection-clean-pictures.py`, `docs/collection-labels.md`.
+- `photos/`: `vevor-photos LAYOUT.json | --image F --size WxH [--bleed IN]`: cropped pictures at true size (print.pdf written by
+  `photos/pdfimg.py`, JPEG embedded as-is) + rectangle/rounded cut lines + a 1 x 1 in test square, the sticker crosshairs
+  (`stickers.layout`), paper `photo-glossy` (pnc/papers.py, not cut-tested). Tests `tests/test_photos.py`, pictures
+  `scripts/photos-pictures.py`.
 - `crafts/`: `vevor-crafts`, paper crafts as print-and-cut jobs (see
   `crafts/README.md`). Images and texts come from the user's own config
   directory, never from the repo.
