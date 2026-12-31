@@ -100,16 +100,16 @@ Already-cropped pictures placed on a letter sheet at their true size (PDF at 100
 
 Output: `~/Stickers/jobs/<date>-photos/`; open it in `vevor-pnc` like any job (the job list shows every folder, there is no per-maker picker).
 
-**Tabs (perforation).** A closed cut round a photo leaves the glossy sheet with almost no strength while the machine rolls it. `--tabs` cuts every photo as a perforation instead: a handful of small uncut bridges per side, released by hand along the line afterwards.
+**Tabs (perforation), on by default.** Photo paper has no backing sheet (see [Perforated cuts on material without a backing](#perforated-cuts-on-material-without-a-backing)), so every photo is cut as a perforation unless you say otherwise: a handful of tiny uncut bridges per side, released by hand along the line afterwards. The bridges only keep a piece from falling out of the sheet and sliding under it to be cut again; the sheet is taped to a backing, so they do not need to be strong, just tear easily: **0.02 in (0.5 mm) wide by default**.
 
 ```bash
-./scripts/vevor-photos layout.json --tabs                       # bridges 0.06 in: 1 / 2 / 3 per side by side length
-./scripts/vevor-photos layout.json --tabs --tab-gap 0.08 --bridges-per-side 2   # fixed number per side
+./scripts/vevor-photos layout.json                              # perforated by default: bridges 0.02 in, 1 / 2 / 3 per side by side length
+./scripts/vevor-photos layout.json --closed-cuts                # closed cuts (same as --tabs-off, or "tabs": false in the layout)
+./scripts/vevor-photos layout.json --tabs --tab-gap 0.04 --bridges-per-side 2   # --tabs forces it; wider bridges, fixed number per side
 ./scripts/vevor-photos layout.json --tabs --tab-cut 0.4          # old model: bridges until no cut segment is longer
-./scripts/vevor-photos layout.json --tabs --tabs-off            # --tabs-off wins over "tabs" in the layout file
 ```
 
-In the layout file: `"tabs": true` or `"tabs": {"gap_in": 0.06, "bridges": 2}` (a piece may say `"tabs": false`; `"cut_in"` is the optional old model). Every straight side gets just a few evenly spaced bridges by its length: **1 under 1.5 in, 2 from 1.5 to 4 in, 3 over 4 in** (`--bridges-per-side N` / `"bridges": N` sets it), so a 4 x 6 1/8 in photo has 10 bridges (2 + 3 + 2 + 3) of 0.6 in in all, against 19.65 in of cut line (the old 0.5 in segments gave 36 bridges). `--tab-cut IN` is only used when you pass it: bridges are then added until no cut segment is longer. There is **no bridge inside a corner radius or within 0.25 in of a corner** and the corners themselves are cut, so a piece snaps out cleanly. cut.svg holds the cut segments as open paths (the gaps are the bridges; the rest is unchanged, and without `--tabs` the file is byte-identical to before); preview.png also marks each bridge with a green ring. With tabs and `--test-square` the **test square comes twice, closed and perforated** ("TEST SQUARE + TABS"), so you can test how well the perforation holds on the machine and how it snaps. The bridge length is 0.06 in (1.5 mm) by default, which is a guess: the blade offset and the paper decide whether it stays closed; find your own value with the perforated test square. The helpers (`stickers/perforate.py`: `rect_outline`, `side_bridges`, `split_closed`) take any closed outline, and `stickers.job.cut_svg(..., closed=[...])` writes open paths, so other job makers can use them.
+In the layout file: `"tabs": false` (closed cuts), `"tabs": true` or `"tabs": {"gap_in": 0.02, "bridges": 2}` (a piece may say `"tabs": false`; `"cut_in"` is the optional old model); `--tabs-off` / `--closed-cuts` wins over the layout file. Every straight side gets just a few evenly spaced bridges by its length: **1 under 1.5 in, 2 from 1.5 to 4 in, 3 over 4 in** (`--bridges-per-side N` / `"bridges": N` sets it), so a 4 x 6 1/8 in photo has 10 bridges (2 + 3 + 2 + 3) of 0.2 in in all, against 19.65 in of cut line (the old 0.5 in segments gave 36 bridges). `--tab-cut IN` is only used when you pass it: bridges are then added until no cut segment is longer. There is **no bridge inside a corner radius or within 0.25 in of a corner** and the corners themselves are cut, so a piece snaps out cleanly. cut.svg holds the cut segments as open paths (the gaps are the bridges; the rest is unchanged, and with `--closed-cuts` the file is the closed outline as before); preview.png also marks each bridge with a green ring. With tabs and `--test-square` the **test square comes twice, closed and perforated** ("TEST SQUARE + TABS"), so you can test how well the perforation holds on the machine and how it snaps. The bridge length is 0.02 in (0.5 mm) by default (it was 0.06 in; the first perforated photo job on 170 gsm glossy paper showed the bridges were too wide, the count was about right): the blade offset and the paper decide whether it stays closed; widen it with `--tab-gap` if a photo falls out, and find your value with the perforated test square. The helpers (`stickers/perforate.py`: `rect_outline`, `side_bridges`, `split_closed`) take any closed outline, and `stickers.job.cut_svg(..., closed=[...])` writes open paths, so other job makers can use them.
 
 **Carrier mode.** To spare the sheet's edges, tape the printed sheet on a larger piece of poster board or cardstock that the rollers grip instead.
 
@@ -191,6 +191,29 @@ Each point shows as *set*, *predicted*, *skipped (from model)* or *expected* (po
 (`scripts/pnc-corners-screenshots.py OUT_DIR`, simulated cutter, 390 px.)
 
 Pictures: `scripts/photos-tabs-pictures.py OUT_DIR` (placeholder images). Left to right: closed cuts, tabs (the second test square is the perforated one), the perforation of a rounded photo enlarged, the carrier preview (bridges ringed in green) and its cut.svg.
+
+### Perforated cuts on material without a backing
+
+Pieces cut out of a sheet that has **no adhesive backing** (plain paper, cardstock, glossy photo paper, a carrier) can fall out of the sheet while the machine works, slide under it and be cut again. So every job on such material is cut as a **perforation** by default: tiny uncut bridges (0.02 in = 0.5 mm, they tear easily) on the plain straight edges. Material **with** a backing sheet (vinyl, sticker/label stock) keeps closed cuts, and its cut files are byte-identical to before.
+
+Which is which is the `backed` attribute of each paper type in `pnc/papers.py` (labels sheet and vinyl: `true`; cardstock 65/80/100 lb, plain, glossy photo paper, photo paper on a carrier: `false`; a paper key that is not in the table counts as not backed, so a new type must say so). One shared helper, `stickers.perforate.wants_perforation(paper, forced)`, decides; `perforate_paths` / `perforate_outline` do the work for any closed outline.
+
+| tool | default on cardstock / plain / photo paper | force it on | closed cuts |
+| --- | --- | --- | --- |
+| `vevor-photos` | perforated | `--tabs` | `--tabs-off`, `--closed-cuts`, `"tabs": false` |
+| `vevor-stickers` (hang tags, leaves, collection, trace on cardstock) | perforated | `--tabs` | `--tabs-off`, `--closed-cuts` |
+| `vevor-crafts` (letters, card, dodeca, flexagon; `--tabs` there is the glue layout) | perforated | `--perforate` | `--closed-cuts` |
+
+The rules for outlines the makers already have as paths (stickers, crafts):
+
+- A **straight run of 1 in or more** gets bridges by the same rule as photos: 1 under 1.5 in, 2 up to 4 in, 3 over 4 in, evenly spaced, **none within 0.25 in of a corner**. Curves and runs under 1 in get none.
+- If that leaves a piece with no bridge at all (a round sticker, a leaf), the **longest corner-to-corner stretch gets two**, so the piece cannot drift. If even that has no room (a piece smaller than 0.5 in, or only flaps), it stays closed and the job notes say so.
+- **Fold and glue flaps stay closed**: the fold/score lines are separate paths and are never touched, nothing is bridged along a fold line, and a flap (an outline stretch that leaves a fold line and comes back to it) is cut through. Holes, slots and slits (a closed path inside another one, or an open path) are left as they are.
+- The job notes, the page steps and cut.svg's comment say that perforation was applied (`job.json`: `"perforated": true`); cut.svg holds the cut segments as open paths and the gaps are the bridges.
+
+Pictures (made-up jobs; before = closed cuts, after = the default; bridges ringed blue and enlarged): `scripts/perforation-pictures.py OUT_DIR`.
+
+<img src="docs/img/perforation-photos.png" width="320" alt="photos: closed vs perforated"> <img src="docs/img/perforation-letters-face.png" width="320" alt="paper letter face sheet: every edge is a flap, nothing changes"> <img src="docs/img/perforation-letters-wall.png" width="320" alt="paper letter wall sheet: bridges only on plain straight ends, flaps and folds untouched"> <img src="docs/img/perforation-vinyl.png" width="320" alt="vinyl stickers: unchanged"> <img src="docs/img/perforation-traced-cardstock.png" width="320" alt="the same traced picture on cardstock: two bridges on the longest stretch">
 
 ### 3D paper letters (`vevor-crafts letters`)
 

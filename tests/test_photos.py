@@ -91,7 +91,7 @@ class PhotoJobs(unittest.TestCase):
 
     def test_direct_mode_centre_crop_and_test_square(self):
         png = make_image(self.t / "wide.png", 1600, 900)
-        folder = self.run_cli("--image", str(png), "--size", "4x6.125", "--test-square")
+        folder = self.run_cli("--image", str(png), "--size", "4x6.125", "--test-square", "--closed-cuts")
         job = json.loads((folder / "job.json").read_text())
         self.assertEqual(job["paper"], "photo-glossy")
         self.assertEqual(job["stickers"], 1)
@@ -114,7 +114,7 @@ class PhotoJobs(unittest.TestCase):
     def test_cut_svg_paths_and_marks(self):
         png = make_image(self.t / "a.png", 400, 500)
         folder = self.run_cli(self.layout([{"file": str(png), "w_in": 4, "h_in": 5, "x_in": 1, "y_in": 1.5}]),
-                              "--registration", "crosshairs", "--test-square")
+                              "--registration", "crosshairs", "--test-square", "--closed-cuts")
         svg = (folder / "cut.svg").read_text()
         self.assertEqual(svg.count('stroke="red"'), 2)          # photo + test square
         self.assertEqual(svg.count('stroke="blue"'), 4)         # the four crosshairs
@@ -321,7 +321,7 @@ class TabsAndCarrierJobs(unittest.TestCase):
         self.assertEqual(len(out), len(job.paths))
         self.assertGreater(sum(not p.closed for p in job.paths), 8)
         meta = self.jobj(folder)
-        self.assertEqual(meta["tabs"], {"gap_in": 0.06})
+        self.assertEqual(meta["tabs"], {"gap_in": 0.02})
         sq = [p for p in meta["pieces"] if p["test_square"]]
         self.assertEqual(sorted(p["tabs"] for p in sq), [False, True])        # closed and perforated test squares
         self.assertTrue(any("perforation" in x for x in meta["steps"]))
@@ -329,12 +329,32 @@ class TabsAndCarrierJobs(unittest.TestCase):
 
     def test_tabs_off_is_byte_identical_to_before(self):
         png = make_image(self.t / "a.png", 400, 500)
-        a = self.run_cli("--image", str(png), "--size", "4x5", "--test-square")
+        a = self.run_cli("--image", str(png), "--size", "4x5", "--test-square", "--closed-cuts")
         text = (a / "cut.svg").read_text()
-        b = self.run_cli("--image", str(png), "--size", "4x5", "--tabs", "--tabs-off", "--overwrite", "--test-square")
+        b = self.run_cli("--image", str(png), "--size", "4x5", "--tabs-off", "--overwrite", "--test-square")
         self.assertEqual((b / "cut.svg").read_text(), text)
         self.assertNotIn("tabs", self.jobj(b))
         self.assertEqual(text.count('stroke="red"'), 2)
+
+    def test_photo_paper_is_perforated_by_default_with_tiny_bridges(self):
+        png = make_image(self.t / "a.png", 400, 500)
+        folder = self.run_cli("--image", str(png), "--size", "4x5")
+        job = self.jobj(folder)
+        self.assertEqual(job["tabs"], {"gap_in": 0.02})
+        svg = (folder / "cut.svg").read_text()
+        self.assertIn("perforation applied", svg)
+        self.assertTrue(any("perforation" in s for s in job["steps"]))
+        # a 4 in side has 2 bridges: the cut segments leave 0.02 in gaps
+        import re
+        pts = [tuple(map(float, m)) for l in svg.splitlines() if l.startswith("<path") and 'stroke="red"' in l
+               for m in re.findall(r"([-\d.]+),([-\d.]+)", l)]
+        self.assertTrue(any(abs(math.dist(a, b) - 0.02) < 1e-3 for a in pts for b in pts if a != b))
+        # the layout can say tabs false, and --tab-gap still overrides the width
+        w = self.run_cli("--image", str(png), "--size", "4x5", "--tab-gap", "0.05", "--overwrite")
+        self.assertEqual(self.jobj(w)["tabs"], {"gap_in": 0.05})
+        c = self.run_cli("--image", str(png), "--size", "4x5", "--closed-cuts", "--overwrite")
+        self.assertNotIn("tabs", self.jobj(c))
+        self.assertEqual((c / "cut.svg").read_text().count("Z\"/>"), 1)
 
     def test_layout_tabs_dict_and_piece_override(self):
         png = make_image(self.t / "a.png", 400, 500)

@@ -13,11 +13,13 @@ top and bottom 0.85 in stay clear).  Positions left out are chosen by the MaxRec
 orderings; --keep-order packs in the order given).  --plan prints the placements, what did not fit, the free
 rectangles that are left and the standard frames that could still be added there.
 
---tabs cuts every photo as a perforation: a handful of small uncut bridges (--tab-gap, default 0.06 in) per
-straight side: 1 under 1.5 in, 2 up to 4 in, 3 over 4 in (--bridges-per-side N for a fixed number), evenly spaced,
+Photo paper has no backing sheet, so every photo is cut as a perforation by default (the general rule, see
+stickers/perforate.py): --tabs forces it, --tabs-off / --closed-cuts gives closed cuts ("tabs": false in the layout
+does the same).  Perforation = a handful of tiny uncut bridges (--tab-gap, default 0.02 in = 0.5 mm: they only keep
+a piece from falling out of the sheet) per straight side: 1 under 1.5 in, 2 up to 4 in, 3 over 4 in (--bridges-per-side N for a fixed number), evenly spaced,
 none inside a corner radius or within 0.25 in of a corner, corners cut.  --tab-cut IN (optional, the old model)
 adds bridges until no cut segment is longer than IN.
-The 1 x 1 in test square then comes twice: closed and perforated.  --tabs-off overrides "tabs" in the layout.
+With --test-square the 1 x 1 in test square comes twice: closed and perforated.  --tabs-off overrides "tabs" in the layout.
 --carrier WxH: the printed sheet is taped on a W x H in carrier (poster board) that the rollers grip; the job's
 material is the carrier, the sheet is centred on it (--carrier-offset X,Y = the sheet's top-left corner).
 
@@ -25,7 +27,7 @@ LAYOUT.json: {"paper": "letter", "pieces": [{"file": "crop.png", "w_in": 4, "h_i
   "x_in": 0.5, "y_in": 0.9, "corner_radius_in": 0}, ...]}; x_in / y_in are optional (the packer).
   Optional: "registration": "corners"|"crosshairs", "margin_in": 0.15, "gap_in": 0.15, "keep_order": false,
   "sheet": [8.5, 11], pieces may say "rotate": false (never turned), "rotated": true (placed turned), "copies": N.
-  Optional: "tabs": true | {"gap_in": 0.06, "bridges": 2, "cut_in": optional} (a piece may say "tabs": false),
+  Optional: "tabs": false | true | {"gap_in": 0.02, "bridges": 2, "cut_in": optional} (a piece may say "tabs": false),
   "carrier": {"w_in": 11, "h_in": 14, "x_in": 1.25, "y_in": 1.5}.
 """
 import argparse
@@ -34,6 +36,8 @@ import json
 import sys
 import tempfile
 from pathlib import Path
+
+from stickers import perforate as PF
 
 from . import job as J
 
@@ -49,7 +53,8 @@ def main(argv=None):
     ap.add_argument("--bleed", type=float, default=0.0,
                     help="inches the printed picture extends past the cut line (default 0: cut on the photo edge)")
     ap.add_argument("--tabs", action="store_true", help="cut the photos as a perforation (bridges), not a closed line")
-    ap.add_argument("--tabs-off", action="store_true", help="closed cuts, whatever the layout file says")
+    ap.add_argument("--tabs-off", "--closed-cuts", dest="tabs_off", action="store_true",
+                    help="closed cuts, whatever the layout file says (default: perforated, photo paper has no backing)")
     ap.add_argument("--tab-gap", type=float, help=f"bridge length in inches (default {J.PF.DEFAULT_GAP_IN})")
     ap.add_argument("--tab-cut", type=float, help="longest cut segment in inches (optional: old model, default: bridges by side length)")
     ap.add_argument("--bridges-per-side", type=int, help="bridges on every straight side (default: 1 / 2 / 3 by side length)")
@@ -97,14 +102,6 @@ def main(argv=None):
         want_square = a.test_square or data.get("test_square") is True
         setup = J.setup_from(data, registration=a.registration, margin_in=a.margin, gap_in=a.gap, sheet=a.sheet,
                              keep_order=True if a.keep_order else None)
-        tabs = None
-        if not a.tabs_off:
-            tabs = J.parse_tabs(data.get("tabs"))
-            if a.tabs or a.tab_gap is not None or a.tab_cut is not None or a.bridges_per_side is not None:
-                base = tabs or J.Tabs()
-                tabs = J.Tabs(a.tab_gap if a.tab_gap is not None else base.gap,
-                              a.tab_cut if a.tab_cut is not None else base.cut,
-                              a.bridges_per_side if a.bridges_per_side is not None else base.bridges)
         carrier = J.parse_carrier(data.get("carrier"), setup.sheet)
         if a.carrier:
             try:
@@ -115,6 +112,16 @@ def main(argv=None):
             carrier = J.Carrier(cw, ch, ox, oy, setup.sheet)
         elif a.carrier_offset:
             raise J.LayoutError("--carrier-offset needs --carrier WxH")
+        forced = True if a.tabs else False if (a.tabs_off or data.get("tabs") is False) else None
+        paper = "photo-glossy-carrier" if carrier else "photo-glossy"
+        tabs = None
+        if PF.wants_perforation(paper, forced):
+            tabs = J.parse_tabs(data.get("tabs")) or J.Tabs()
+            if a.tabs or a.tab_gap is not None or a.tab_cut is not None or a.bridges_per_side is not None:
+                base = tabs or J.Tabs()
+                tabs = J.Tabs(a.tab_gap if a.tab_gap is not None else base.gap,
+                              a.tab_cut if a.tab_cut is not None else base.cut,
+                              a.bridges_per_side if a.bridges_per_side is not None else base.bridges)
         if a.plan:
             if not a.layout:
                 ap.error("--plan needs a LAYOUT.json")

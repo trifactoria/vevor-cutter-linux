@@ -266,7 +266,9 @@ class ProjectTests(unittest.TestCase):
             self.assertTrue(cuts, p["id"])
             if "wall" in p["title"] or "ribs" in p["title"]:
                 self.assertTrue(folds, p["id"])
-            self.assertTrue(all(c.get("stroke") == "red" and c.get("d").endswith("Z") for c in cuts))
+            # closed outlines, or (unbacked paper: the default) open cut segments between tiny bridges
+            self.assertTrue(all(c.get("stroke") == "red" and (c.get("d").endswith("Z") or p.get("perforated"))
+                                for c in cuts))
             self.assertTrue(all(f.get("stroke") == "green" and f.get("data-fold") in
                                 ("mountain", "valley", "score") for f in folds))
             self.assertEqual(len(marks), 4)

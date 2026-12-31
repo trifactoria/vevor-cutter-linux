@@ -125,7 +125,18 @@ def main(argv=None):
     m.add_argument("--date")
     m.add_argument("--description", default="")
 
+    for name, sp in sub.choices.items():
+        if name in ("cutout", "combine"):
+            continue
+        g = sp.add_mutually_exclusive_group()
+        g.add_argument("--tabs", action="store_true", help="cut as a perforation (tiny bridges) whatever the paper")
+        g.add_argument("--tabs-off", "--closed-cuts", dest="tabs_off", action="store_true",
+                       help="closed cuts whatever the paper (default: perforated on paper without a backing, "
+                            "closed on vinyl and label sheets)")
+
     a = ap.parse_args(argv)
+    from . import perforate as PF
+    PF.set_forced(True if getattr(a, "tabs", False) else False if getattr(a, "tabs_off", False) else None)
     try:
         if a.cmd == "cutout":
             model = a.model or ("birefnet-portrait" if a.portrait else "birefnet-general")

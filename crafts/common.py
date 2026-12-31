@@ -20,6 +20,10 @@ MARK_CLEAR_IN = 0.4
 SEAM_Y_IN = 5.5
 CUT_MAX_Y_IN = 9.98          # the rollers lose the paper below the bottom marks
 
+PERFORATION_STEP = ("This paper has no backing sheet, so the outer cut lines are perforated: tiny uncut bridges (about "
+                    "0.5 mm) on the long straight edges keep each piece in the sheet. Tear it out after the cut; the "
+                    "fold flaps and slots are cut through.")
+
 RED, GREEN, BLUE = "red", "green", "blue"
 
 FONT_DIRS = ["/usr/share/fonts/truetype", "/usr/share/fonts", "/usr/local/share/fonts",
@@ -100,7 +104,32 @@ class CutSheet:
         s = "M" + " L".join(f"{x:.4f},{y:.4f}" for x, y in points)
         return s + (" Z" if closed else "")
 
-    def svg(self, folds=True):
+    def perforated_cuts(self):
+        """([(points, closed, id)], Report): the cuts as a perforation (stickers/perforate.py): plain straight
+        outer edges get tiny bridges; flaps (they start on a fold line), folds, holes and slits stay as they are.
+        A cut that is split gets ids <id>-1, <id>-2 ..."""
+        from stickers import perforate as PF
+        done, rep = PF.perforate_paths([(p, c) for p, c, _ in self.cuts], folds=[f[0] for f in self.folds])
+        count = {}
+        for _, _, k in done:
+            count[k] = count.get(k, 0) + 1
+        seen = {}
+        out = []
+        for pts, closed, k in done:
+            ident = self.cuts[k][2]
+            if count[k] > 1:
+                seen[k] = seen.get(k, 0) + 1
+                ident = f"{ident}-{seen[k]}"
+            out.append((pts, closed, ident))
+        return out, rep
+
+    def svg(self, folds=True, perforate=False):
+        """cut.svg text.  perforate: the cuts as perforated_cuts() (default: closed, as drawn)."""
+        cuts = self.cuts
+        extra = []
+        if perforate:
+            cuts, rep = self.perforated_cuts()
+            extra = ["<!-- " + rep.note() + " Open paths are the cut segments; the fold lines are not cut. -->"]
         out = ['<?xml version="1.0" encoding="UTF-8"?>',
                '<svg xmlns="http://www.w3.org/2000/svg" width="8.5in" height="11in" viewBox="0 0 8.5 11">',
                "<!-- registration crosshair centres (in): "
@@ -108,8 +137,8 @@ class CutSheet:
                "<!-- red = cut (closed or open paths), green = fold/score (do not cut;"
                " solid = valley, dashed = mountain, seen from the printed side),"
                " blue = registration crosshairs 1-4 -->",
-               '<g id="cut">']
-        for pts, closed, ident in self.cuts:
+               ] + extra + ['<g id="cut">']
+        for pts, closed, ident in cuts:
             out.append(f'<path id="{ident}" fill="none" stroke="{RED}" stroke-width="0.01" '
                        f'd="{self._d(pts, closed)}"/>')
         out.append("</g>")
@@ -203,7 +232,7 @@ def save_pdf(path, pages, dpi=DPI):
 
 def write_job(slug, name, page, sheet, *, kind, labels, stickers, notes, instructions,
               date=None, out_dir=None, dpi=DPI, seam=False, paper=None, description="", steps=(),
-              duplex=None):
+              duplex=None, perforate=None):
     """Write job.json, print.pdf, cut.svg, preview.png and instructions.pdf
     into <jobs>/<date>-<slug>/.  Returns the folder.
 
@@ -212,7 +241,13 @@ def write_job(slug, name, page, sheet, *, kind, labels, stickers, notes, instruc
 
     duplex ("long" | "short"): also write print-duplex.pdf, the print and a
     back page with the guides (outlines, fold lines seen from the back) where
-    they land after the printer turns the sheet on that edge."""
+    they land after the printer turns the sheet on that edge.
+
+    perforate: True / False forces the cut lines as a perforation / closed; None follows
+    stickers.perforate.FORCED (the command-line flags), then the paper (perforated unless it has a backing)."""
+    from stickers import perforate as PF
+    paper = paper or ("labels-2x-half-letter" if labels == "2x-half-letter" else "plain")
+    use_perf = PF.wants_perforation(paper, PF.FORCED if perforate is None else perforate)
     date = date or _dt.date.today().isoformat()
     folder = Path(out_dir or jobs_dir()) / f"{date}-{slug}"
     folder.mkdir(parents=True, exist_ok=True)
@@ -223,7 +258,7 @@ def write_job(slug, name, page, sheet, *, kind, labels, stickers, notes, instruc
         dx.write_duplex(folder / "print-duplex.pdf", page, back, dpi)
     else:
         (folder / "print-duplex.pdf").unlink(missing_ok=True)
-    (folder / "cut.svg").write_text(sheet.svg(folds=True))
+    (folder / "cut.svg").write_text(sheet.svg(folds=True, perforate=use_perf))
     # older crafts versions wrote a red-only copy for a pnc that cut green; it is stale now
     (folder / "cut-red-only.svg").unlink(missing_ok=True)
     preview(page, sheet, seam=seam).save(folder / "preview.png", optimize=True)
@@ -245,10 +280,15 @@ def write_job(slug, name, page, sheet, *, kind, labels, stickers, notes, instruc
         "pieces": stickers,
         "notes": notes,
         # vevor-pnc v3: what to load and how deep to cut, and the project card
-        "paper": paper or ("labels-2x-half-letter" if labels == "2x-half-letter" else "plain"),
+        "paper": paper,
         "description": description or notes,
         "steps": list(steps),
     }
+    if use_perf:
+        rep = sheet.perforated_cuts()[1]
+        job["perforated"] = True
+        job["notes"] = (notes + " " if notes else "") + rep.note()
+        job["steps"] = list(steps) + [PERFORATION_STEP]
     if duplex:
         job.update(print_duplex="print-duplex.pdf", duplex=duplex, guides="back")
     (folder / "job.json").write_text(json.dumps(job, indent=2) + "\n")

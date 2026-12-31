@@ -7,6 +7,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 from . import layout as L
+from . import perforate as PF
 
 
 STICKER_STEPS = [
@@ -16,6 +17,10 @@ STICKER_STEPS = [
     "Kiss cut: through the label, not the backing.",
     "Peel the stickers.",
 ]
+
+
+PERFORATION_STEP = ("This paper has no backing sheet, so the cuts are perforated: tiny uncut bridges (about 0.5 mm) keep "
+                    "each piece in the sheet. Leave the sheet where it is until the cut is done, then tear the pieces out.")
 
 
 class LayoutError(Exception):
@@ -113,10 +118,15 @@ def cut_svg(paths_in, marks_in=L.MARKS_IN, page_in=None, closed=None, comments=(
     return "\n".join(out) + "\n"
 
 
-def write_page_files(folder, name, placed, blank_preview=False, seam=True, marks=L.MARKS_IN):
+def write_page_files(folder, name, placed, blank_preview=False, seam=True, marks=L.MARKS_IN, paper=None,
+                     perforate=None, reports=None):
     """Check one page and write print.pdf, cut.svg and preview.png into folder.
     Raises LayoutError if a hard check fails.  Returns the paths (inches).
-    marks=() is a vinyl page: no crosshairs and no print.pdf."""
+    marks=() is a vinyl page: no crosshairs and no print.pdf.
+    paper (a pnc/papers.py key, default a label sheet) decides the cut lines: material with a backing keeps closed
+    cuts (byte-identical to before), material without one is cut as a perforation (perforate.perforate_paths);
+    perforate True / False forces it, None follows `perforate.FORCED` (the command-line flags) and then the paper.
+    reports: a list; the perforation Report is appended when the page was perforated."""
     paths = page_paths_in(placed)
     problems = L.check_paths(paths, marks=marks, seam=seam)
     if problems:
@@ -126,7 +136,14 @@ def write_page_files(folder, name, placed, blank_preview=False, seam=True, marks
     page = render_print(placed, marks)
     if marks:
         page.save(folder / "print.pdf", "PDF", resolution=float(L.DPI))
-    (folder / "cut.svg").write_text(cut_svg(paths, marks))
+    if PF.wants_perforation(paper or "labels-2x-half-letter", PF.FORCED if perforate is None else perforate):
+        cuts, rep = PF.perforate_paths([(p, True) for p in paths])
+        if reports is not None:
+            reports.append(rep)
+        (folder / "cut.svg").write_text(cut_svg([c[0] for c in cuts], marks, closed=[c[1] for c in cuts],
+                                                comments=[rep.note().rstrip(".") + "; open paths are the cut segments"]))
+    else:
+        (folder / "cut.svg").write_text(cut_svg(paths, marks))
     render_preview(None if blank_preview else page, paths, seam=seam, marks=marks).save(folder / "preview.png")
     return paths
 
@@ -160,7 +177,7 @@ def page_entry(pid, title, files, stickers, description="", steps=None, paper="l
 
 
 def write_project(folder, name, pages, description="", notes="", created=None, blank_preview=False,
-                  steps=None, paper="labels-2x-half-letter"):
+                  steps=None, paper="labels-2x-half-letter", perforate=None):
     """Write a multi-page project: one letter sheet per page.
 
     pages: [(page id, title, placed, description)].  Each page's files go in
@@ -172,15 +189,23 @@ def write_project(folder, name, pages, description="", notes="", created=None, b
     folder = Path(folder)
     created = created or datetime.datetime.now().replace(microsecond=0)
     entries = []
+    perforated = PF.wants_perforation(paper, PF.FORCED if perforate is None else perforate)
+    reports = []
+    steps = list(steps or STICKER_STEPS) + ([PERFORATION_STEP] if perforated else [])
     for pid, title, placed, desc in pages:
         write_page_files(folder / "pages" / pid, f"{name} / {title}", placed, blank_preview,
-                         seam=paper.startswith("labels"), marks=() if paper == "vinyl" else L.MARKS_IN)
+                         seam=paper.startswith("labels"), marks=() if paper == "vinyl" else L.MARKS_IN,
+                         paper=paper, perforate=perforated, reports=reports)
         entries.append(page_entry(pid, title, f"pages/{pid}", len(placed), desc, steps, paper))
+    if perforated:
+        notes = (notes + " " if notes else "") + PF.Report.total(reports).note()
     job = {"name": name, "created": created.isoformat(), "page": "letter",
            "labels": "2x-half-letter" if paper.startswith("labels") else "none",
            "paper": paper, "notes": notes,
            "description": description or f"{len(entries)} pages: pick one, print it, cut it.",
-           "steps": list(steps or STICKER_STEPS), "pages": entries}
+           "steps": steps, "pages": entries}
+    if perforated:
+        job["perforated"] = True
     (folder / "job.json").write_text(json.dumps(job, indent=2) + "\n")
     return job
 
