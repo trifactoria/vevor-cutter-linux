@@ -86,7 +86,7 @@ Output: one folder per job in `~/Stickers/jobs/<YYYY-MM-DD>-<slug>/` with `job.j
 
 ### Photos at frame sizes (`vevor-photos`)
 
-Already-cropped pictures placed on a letter sheet at their true size (PDF at 100 %, no resampling; a JPEG is embedded byte for byte, never upscaled) with a cut line round each one, plus a **1 x 1 in test square** cut in the margin (not printed). Same four crosshairs as the sticker sheets, so it registers like them. Paper type "Glossy photo paper": thicker and heavier than sticker stock and **not cut-tested yet**: cut the test square first and set blade depth and force on the machine.
+Already-cropped pictures placed on a letter sheet at their true size (PDF at 100 %, no resampling; a JPEG is embedded byte for byte, never upscaled) with a cut line round each one, plus a **1 x 1 in test square** cut in the margin (not printed). By default nothing but the pictures is printed: **the sheet's own corners are the registration** (see [Fit planner and corners registration](#fit-planner-and-corners-registration)); `--registration crosshairs` gives the four crosshairs of the sticker sheets. Paper type "Glossy photo paper": thicker and heavier than sticker stock and **not cut-tested yet**: cut the test square first and set blade depth and force on the machine.
 
 ```bash
 ./scripts/vevor-photos layout.json                         # {"paper": "letter", "pieces": [{"file": "crop.png", "w_in": 4, "h_in": 6.125, "x_in": 1, "y_in": 1.5, "corner_radius_in": 0}, ...]}
@@ -94,7 +94,7 @@ Already-cropped pictures placed on a letter sheet at their true size (PDF at 100
 ./scripts/vevor-photos layout.json --bleed 0.03            # printed picture runs 0.03 in past the cut line
 ```
 
-`x_in`/`y_in` are optional (first free spot; explicit spots are refused if they touch a margin, a crosshair keep-out or another piece). The picture must already have the shape of `w_in` x `h_in`. With a bleed the picture is scaled up by `(w + 2 bleed) / w` so its edge lands on the bleed edge. `--no-test-square` leaves the square out. Pictures from placeholder images (`scripts/photos-pictures.py OUT_DIR`): print page, then the cut page (cut lines red), then with `--bleed 0.03` and rounded corners:
+`x_in`/`y_in` are optional (the packer chooses; explicit spots are refused if they touch a margin, a crosshair keep-out or another piece). The picture must already have the shape of `w_in` x `h_in`. With a bleed the picture is scaled up by `(w + 2 bleed) / w` so its edge lands on the bleed edge. `--no-test-square` leaves the square out. Pictures from placeholder images (`scripts/photos-pictures.py OUT_DIR`): print page, then the cut page (cut lines red), then with `--bleed 0.03` and rounded corners:
 
 <img src="docs/img/photos-print.png" width="220" alt="print page"> <img src="docs/img/photos-cut.png" width="220" alt="cut page"> <img src="docs/img/photos-bleed.png" width="220" alt="cut page with bleed and rounded corners">
 
@@ -117,11 +117,77 @@ In the layout file: `"tabs": true` or `"tabs": {"gap_in": 0.06, "cut_in": 0.5}` 
 ./scripts/vevor-photos layout.json --carrier 11x14 --carrier-offset 1.25,2     # the sheet's top-left corner, in inches
 ```
 
-(`"carrier": {"w_in": 11, "h_in": 14, "x_in": 1.25, "y_in": 1.5}` in the layout file; the carrier is W wide across the page and H long down it, like the sheet.) The job's paper is "Glossy photo paper on a carrier": its material is the carrier, so cut.svg is carrier-sized and the crosshairs and cuts sit at the sheet's place on it; print.pdf stays the letter sheet at actual size. The registration marks stay on the printed sheet (the cutter finds the sheet through them, so a shifted sheet does not matter), the job steps say to tape the sheet flat on all four edges and to load the carrier with the panel origin at its top-left corner, and cut paths are only allowed inside the sheet (the same 0.35 in margins as without a carrier; anything outside is refused when the job is made).
+(`"carrier": {"w_in": 11, "h_in": 14, "x_in": 1.25, "y_in": 1.5}` in the layout file; the carrier is W wide across the page and H long down it, like the sheet.) The job's paper is "Glossy photo paper on a carrier": its material is the carrier, so cut.svg is carrier-sized and the crosshairs and cuts sit at the sheet's place on it; print.pdf stays the letter sheet at actual size. The registration marks stay on the printed sheet (the cutter finds the sheet through them, so a shifted sheet does not matter), the job steps say to tape the sheet flat on all four edges and to load the carrier with the panel origin at its top-left corner, and cut paths are only allowed inside the sheet (inside the sheet's margins, 0.15 in by default; anything outside is refused when the job is made).
 
 What pnc says about material size and grip, as found in the code: pnc takes the material size from the SVG (`cut.svg` width and height), there is no separate margin setting; the only limits are the cutter area in the config (`max_x_mm` 1000 down the page, `max_y_mm` 600 across, so a carrier up to about 23.6 x 39.4 in; larger is refused) and `min_x_mm`/`min_y_mm` (-50 mm). Grip margins are **not** measured: the sticker layout keeps the last crosshair 1 in from the sheet's bottom edge because the rollers lose the paper near the edge, so the job warns when the sheet is less than 1 in from any carrier edge (the 11 x 14 in default gives 1.25 in at the sides and 1.5 in at top and bottom). Load the carrier so both pinch rollers sit on it (they must not be on the photo paper), and expect the blade to score the carrier: use the lightest force that cuts the photo paper and test it first. Nothing about carrier mode has been cut on the machine yet.
 
 <img src="docs/img/photos-cut-closed.png" width="200" alt="cut.svg, closed cuts"> <img src="docs/img/photos-cut-tabs.png" width="200" alt="cut.svg with tabs and two test squares"> <img src="docs/img/photos-tabs-zoom.png" width="260" alt="the perforation, enlarged"> <img src="docs/img/photos-carrier.png" width="200" alt="preview of a sheet on an 11 x 14 in carrier"> <img src="docs/img/photos-carrier-cut.png" width="200" alt="cut.svg of a sheet on a carrier">
+
+#### Fit planner and corners registration
+
+**Plan first.** `vevor-photos --plan LAYOUT.json` prints JSON only and writes nothing: where every piece goes (`x_in`, `y_in`, `rotated`), what did not fit, the free rectangles left on the sheet and which standard frames (2x3, wallet 2.5x3.5, 3x5, 3.5x5, 4x4, 4x5, 4x5.125, 4x6, 4x6.125, 5x7, 8x10) could still be added there and how many. The pieces need no `file` for this, only `w_in` / `h_in`. The job maker uses the very same packer whenever positions are left out (`x_in` / `y_in` given are kept and treated as obstacles), so the plan and the job agree.
+
+```bash
+echo '{"pieces": [{"w_in": 4, "h_in": 5.125}, {"w_in": 4, "h_in": 6.125}, {"w_in": 3.5, "h_in": 5}]}' > three.json
+./scripts/vevor-photos --plan three.json            # + --registration crosshairs --margin 0.15 --gap 0.15 --keep-order --sheet 8.5x11 --bleed 0.03 --no-test-square
+```
+
+```json
+{
+  "sheet": {"w_in": 8.5, "h_in": 11.0},
+  "registration": "corners",
+  "margin_in": 0.15,
+  "gap_in": 0.15,
+  "bleed_in": 0.0,
+  "keep_order": false,
+  "fits_all": true,
+  "placements": [
+    {"index": 1, "w_in": 4.0, "h_in": 5.125, "x_in": 0.15, "y_in": 0.15, "rotated": false, "placed_w_in": 4.0, "placed_h_in": 5.125},
+    {"index": 2, "w_in": 4.0, "h_in": 6.125, "x_in": 4.3, "y_in": 0.15, "rotated": false, "placed_w_in": 4.0, "placed_h_in": 6.125},
+    {"index": 3, "w_in": 3.5, "h_in": 5.0, "x_in": 0.15, "y_in": 5.425, "rotated": false, "placed_w_in": 3.5, "placed_h_in": 5.0}
+  ],
+  "not_fitted": [],
+  "test_squares": [
+    {"x_in": 7.35, "y_in": 9.85, "w_in": 1.0, "h_in": 1.0}
+  ],
+  "test_squares_not_fitted": 0,
+  "free_rects": [
+    {"x_in": 3.8, "y_in": 5.425, "w_in": 0.35, "h_in": 5.425, "area_sq_in": 1.899},
+    {"x_in": 3.8, "y_in": 6.425, "w_in": 3.4, "h_in": 4.425, "area_sq_in": 15.045},
+    {"x_in": 3.8, "y_in": 6.425, "w_in": 4.55, "h_in": 3.275, "area_sq_in": 14.901},
+    {"x_in": 0.15, "y_in": 10.575, "w_in": 7.05, "h_in": 0.275, "area_sq_in": 1.939}
+  ],
+  "could_add": [
+    {"frame": "2x3", "w_in": 2, "h_in": 3, "count": 2},
+    {"frame": "wallet 2.5x3.5", "w_in": 2.5, "h_in": 3.5, "count": 1}
+  ],
+  "photo_area_sq_in": 62.5,
+  "usable_area_sq_in": 87.74,
+  "used_pct": 71.2
+}
+```
+
+The packer is MaxRects (best short side / best area / bottom-left / best long side), 90 degree turns allowed (a piece may say `"rotate": false`), tried without turns first and then with them, on the order given, by area, by long and short side, by width and height, and on every order (up to 6 pieces) or 300 random ones; the best is kept: most photo area placed, then most pieces, then fewest turns, then the biggest single free rectangle. `--keep-order` (or `"keep_order": true`) packs in the order given and does not reorder. The 1 x 1 in test square (two with `--tabs`) goes where it spoils the leftover space least, in a corner of the free space. `--gap` is the clear space between pieces (default 0.15 in); `--bleed` counts on both sides.
+
+**No crosshairs: `--registration corners`** (the default; `"registration": "corners"` in the layout file). The machine has no optical eye, so printed crosshairs are only a manual aid, and they cost paper: they keep the top and bottom 0.85 in clear and the side margins at 0.35 in. In corners mode nothing is printed but the pictures; the sheet's four corners are the calibration points (1 top-left, 2 top-right, 3 bottom-left, 4 bottom-right, written to `cut.svg` / `job.json` as the job's marks), so pieces may come down to `--margin` (default 0.15 in; `"margin_in"`) from the sheet edge. A margin under 0.12 in warns: most printers cannot print that close. `--registration crosshairs` keeps the old sheet (Letter only, margins 0.35 in). `--sheet WxH` / `"sheet": [w, h]` sets another sheet size (corners only); with `--carrier` the corners are the sheet's, at its place on the carrier.
+
+For three photos (4 x 5 1/8, 4 x 6 1/8, 3.5 x 5) the crosshair sheet has no room unless one is turned 90 degrees (the left picture: crosshairs registration, nothing turned); the corners sheet fits all three, leaves a 3.4 x 4.4 in and a 4.55 x 3.3 in free rectangle and room for two 2x3 or a wallet, and puts the test square in the far corner:
+
+<img src="docs/img/photos-fit-before.png" width="260" alt="before: crosshairs, no room for the third piece"> <img src="docs/img/photos-fit-after.png" width="260" alt="after: corners, all three fit, free space in green"> <img src="docs/img/photos-fit-after-job.png" width="260" alt="the job's preview.png: cut lines red, blue brackets at the corner points">
+
+(`scripts/photos-fit-pictures.py OUT_DIR`; the third picture is the real job preview from placeholder pictures.)
+
+**Calibrating on the corners (vevor-pnc, Corners mode).** The Register step has a third mode button, *Corners* (named "Corners (this sheet)" for a corners job). Everything moves only when you tap, and nothing is cut: the moves are pen-up (`PU`) and the cut needs a confirmed Cut.
+
+1. Put the tip on the sheet's top-left corner (the sheet size comes from the job: Letter by default, any `sheet` the job declares, or the sheet at its place on the carrier) and press *Set point 1*.
+2. Tap *Move to expected point 4*: the head goes to the best guess of the bottom-right corner from the sheet size (corrected by what earlier sheets on this paper measured). Jog within a millimetre or two onto the corner and press *Set point 4*. That is enough to cut: points 1 and 4 give a rigid rectangle (rotation and scale from those two, plus the saved machine calibration, as in Quick).
+3. Points 2 and 3 (top-right, bottom-left) now show as *predicted*. *Go to* drives the head to where the model puts them; fine tune with a jog and press *Set*, or press *Skip*. A skipped point is taken from the model. Set points refit: with 3 set points the fit is exact, with 4 it is least squares and the residuals are checked against the usual limit.
+
+Each point shows as *set*, *predicted*, *skipped (from model)* or *expected* (point 4 before it is set). Clearing a point puts it back to predicted. The saved calibration format is unchanged (Corners does not write the calibration; run Full once on a crosshair sheet to refresh it). API: `POST /api/mode {"mode": "corners"}`, `/api/skip-mark {"n": 2}`; `state` has `optional_marks`, `skipped_marks`, `mark_status`.
+
+<img src="docs/img/pnc-corners/corners-03-move-to-expected-point-4-390.png" width="190" alt="point 1 set, Move to expected point 4"> <img src="docs/img/pnc-corners/corners-04-points-2-and-3-predicted-390.png" width="190" alt="points 1 and 4 set, 2 and 3 predicted"> <img src="docs/img/pnc-corners/corners-05-one-set-one-skipped-390.png" width="190" alt="point 3 set, point 2 skipped">
+
+(`scripts/pnc-corners-screenshots.py OUT_DIR`, simulated cutter, 390 px.)
 
 Pictures: `scripts/photos-tabs-pictures.py OUT_DIR` (placeholder images). Left to right: closed cuts, tabs (the second test square is the perforated one), the perforation of a rounded photo enlarged, the carrier preview (bridges ringed in green) and its cut.svg.
 

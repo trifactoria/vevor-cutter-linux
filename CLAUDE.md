@@ -112,6 +112,13 @@ optical eye, no contour-cut support) from Linux.
   [--carrier-offset X,Y]` / `"carrier"`: sheet taped on a carrier, cut.svg and marks in carrier coordinates, paper
   `photo-glossy-carrier`, cuts only inside the sheet, grip warning under 1 in (not measured). Pictures
   `scripts/photos-tabs-pictures.py`.
+- `photos/pack.py` + `vevor-photos --plan LAYOUT.json`: MaxRects packer (90 degree turns, several orders/heuristics,
+  `keep_order`), shared by the plan (JSON only: placements, not fitted, free rects, standard frames that still fit)
+  and the job maker (`job.place`, `add_test_square`, `Setup`). `--registration corners` (default; no crosshairs, the
+  sheet's corners are marks 1-4, margin 0.15 in, `--sheet WxH`) or `crosshairs`. pnc `corners` mode (`Session.skip_mark`,
+  `mark_status`, `/api/skip-mark`): points 1 and 4 required, 2 and 3 predicted/set/skipped; tests
+  `tests/test_photos_plan.py`, `tests/test_pnc_corners.py`, pictures `scripts/photos-fit-pictures.py`,
+  `scripts/pnc-corners-screenshots.py`.
 - `crafts/`: `vevor-crafts`, paper crafts as print-and-cut jobs (see
   `crafts/README.md`). Images and texts come from the user's own config
   directory, never from the repo.

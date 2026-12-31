@@ -119,6 +119,11 @@
   .mode b { font-size:18px; }
   .mode span { font-size:13px; color:var(--mute); }
   .mode.on { border-color:var(--blue); background:var(--blue-soft); }
+  .pt-status { display:inline-block; font-size:12px; font-weight:600; padding:2px 8px; border-radius:10px; background:#eee; color:#444; }
+  .pt-status.set { background:#e3f5e8; color:#16723a; }
+  .pt-status.predicted, .pt-status.expected { background:#e8f0ff; color:#1d4fc4; }
+  .pt-status.skipped { background:#fdeedd; color:#9a4d00; }
+  #marks td .ptbtns { display:flex; flex-wrap:wrap; gap:6px; }
   .mark-next { background:#eef3ff; }
   @keyframes pulse { 0%,100% { opacity:1; } 50% { opacity:.15; } }
   .pulse { animation: pulse 1s infinite; }
@@ -378,6 +383,7 @@
           <div class="modes">
             <button class="mode" id="btnQuick"><b>Quick</b><span>Marks 1 and 4 only.</span><span>Uses the machine calibration that the last Full run saved. For everyday sheets.</span></button>
             <button class="mode" id="btnFull"><b>Full</b><span id="fullMarks">All 4 marks.</span><span>Checks each pick against the others and saves the machine calibration. Use it the first time, now and then, or when Quick looks off.</span></button>
+            <button class="mode" id="btnCorners"><b>Corners</b><span>The sheet's own corners, no crosshairs.</span><span>Set point 1 (top-left), move to the expected point 4 (bottom-right) and set it. Points 2 and 3 are optional: go to where they should be, set them, or skip them.</span></button>
           </div>
           <div class="small" id="calStatus" style="margin-top:6px"></div>
           <div class="slot" data-jog></div>
@@ -845,6 +851,16 @@ function setFlowStep(s) { flowStep = s; render(); window.scrollTo(0, 0); }
 $("btnBack").onclick = () => { const l = flowSteps(), i = l.indexOf(flowStep); if (i > 0) setFlowStep(l[i - 1]); };
 $("btnNext").onclick = () => { const l = flowSteps(), i = l.indexOf(flowStep); if (i < l.length - 1 && canLeave(flowStep)) setFlowStep(l[i + 1]); };
 
+function cornersDirection(j) {
+  const st = S.mark_status || [], nm = S.next_mark, sz = j.sheet ? `${j.sheet.w_in} x ${j.sheet.h_in} in` : "Letter 8.5 x 11 in";
+  if (nm === 1) return `Jog the tip onto the sheet's top-left corner (point 1; the sheet is ${sz}), then press Set point 1. The head only moves when you press a button, and it never cuts here.`;
+  if (nm === 4 && S.expected_mark4) return "Tap “Move to expected point 4” (the bottom-right corner, worked out from the sheet size), jog within a millimetre or two onto the corner, then press Set point 4.";
+  if (nm) return `Jog the tip onto point ${nm} (${CORNERS[nm]}), then press Set point ${nm}.`;
+  const open = [2, 3].filter(n => st[n - 1] === "predicted");
+  if (open.length) return `Points 1 and 4 are set. For ${open.map(n => "point " + n).join(" and ")} (${open.map(n => CORNERS[n]).join(", ")}): press Go to point, fine tune with a jog and Set it, or Skip it (then the model supplies it).`;
+  return S.metrics && S.metrics.refusals.length ? "The points don't agree: see below, fix the point, then go on." : "Registered. Check the numbers, then go on.";
+}
+
 function stepDirection(s, j) {
   const vinyl = j.vinyl, nm = S.next_mark;
   switch (s) {
@@ -853,7 +869,10 @@ function stepDirection(s, j) {
     case "connect": return "Connect to the cutter. The tool keeps track of the head from here on.";
     case "arrows": return "Press → and ↓ once each (10 mm). Does the head move that way, as you look at the sheet?";
     case "register":
-      if (!S.mode) return "Choose Quick or Full, then put the blade tip on each crosshair and set it.";
+      if (S.mode === "corners") return cornersDirection(j);
+      if (!S.mode) return j.registration === "corners"
+        ? "This sheet has no crosshairs: choose Corners, then put the tip on the sheet's corners."
+        : "Choose Quick or Full, then put the blade tip on each crosshair and set it.";
       if (nm === 4 && S.expected_mark4) return "Tap “Move to expected mark 4”, fine tune the tip onto the centre of mark 4 (bottom-right, pulsing on the preview), then press Set mark 4.";
       if (nm) return `Jog the tip onto the centre of mark ${nm} (${CORNERS[nm]}, pulsing on the preview), then press Set mark ${nm}.`;
       return S.metrics && S.metrics.refusals.length ? "The marks don't agree: see below, fix the mark, then go on." : "Registered. Check the numbers, then go on.";
@@ -900,6 +919,7 @@ $("btnCorner").onclick = $("btnCorner2").onclick = () => api("/api/check-corner"
 $("btnStop").onclick = $("btnStopBar").onclick = () => api("/api/stop", {});
 $("btnQuick").onclick = () => api("/api/mode", {mode: "quick"});
 $("btnFull").onclick = () => api("/api/mode", {mode: "full"});
+$("btnCorners").onclick = () => api("/api/mode", {mode: "corners"});
 $("btnPoke").onclick = async () => {
   if (!S.poke_confirmed && !await confirmDlg("Poke", "The blade goes down and up at the current position. Use it on a crosshair centre to check alignment: the dot should land on the crossing.", "Poke")) return;
   api("/api/poke", {confirm: true});
@@ -1119,37 +1139,56 @@ function render() {
     $("btnQuick").disabled = !S.quick_available || busy;
     $("btnQuick").title = S.quick_available ? "" : "Old 3-mark sheet: quick needs marks 1 and 4";
     $("btnFull").disabled = busy;
+    $("btnCorners").className = "mode" + (S.mode === "corners" ? " on" : "");
+    $("btnCorners").disabled = !S.quick_available || busy;
+    $("btnCorners").title = S.quick_available ? "" : "Old 3-mark sheet: corners needs 4 points";
+    const cornersJob = j.registration === "corners";
+    $("btnCorners").querySelector("b").textContent = cornersJob ? "Corners (this sheet)" : "Corners";
     $("fullMarks").textContent = `All ${nMarks} marks.` + (nMarks === 3 ? " (old sheet)" : "") + (j.kind === "calibrate-size" ? " Also saves the true-size calibration." : "");
     const cal = S.calibration;
     $("calStatus").innerHTML = (cal ? `Saved machine calibration: X/Y ratio ${fmt(cal.ratio, 4)}, skew ${fmt(Math.atan(cal.skew) * 180 / Math.PI, 3)}°${cal.saved ? " (" + esc(cal.saved.slice(0, 10)) + ")" : ""}.` : "No machine calibration saved yet: Quick uses ratio 1, skew 0. Run Full once on a 4-mark sheet.")
       + (S.quick_available ? "" : " <span class=warn>Old 3-mark sheet: Full only.</span>")
       + (j.kind === "calibrate-size" ? " <b>Calibrate size: use Full.</b>" : "");
     const nm = S.next_mark, req = S.required_marks || [];
-    $("btnSetMark").textContent = !S.mode ? "Choose Quick or Full" : (nm ? `Set mark ${nm}` : "Marks set ✓");
+    const word = S.mode === "corners" ? "point" : "mark";
+    $("btnSetMark").textContent = !S.mode ? (cornersJob ? "Choose Corners" : "Choose Quick or Full") : (nm ? `Set ${word} ${nm}` : S.mode === "corners" ? "Points 1 and 4 set ✓" : "Marks set ✓");
     $("btnSetMark").disabled = !connected || busy || !nm;
     // mark 1 set in this run, mark 4 not yet: jump to where mark 4 should be, then fine tune
     const e4 = S.expected_mark4;
     $("expect4").style.display = e4 && nm === 4 ? "block" : "none";
     if (e4) {
       $("btnExpect4").disabled = !connected || busy || !e4.in_bounds;
-      $("expect4Text").innerHTML = esc(e4.text.charAt(0).toUpperCase() + e4.text.slice(1)) + ". Then fine tune with the arrows and set mark 4."
+      $("btnExpect4").textContent = `Move to expected ${word} 4`;
+      $("expect4Text").innerHTML = esc(e4.text.charAt(0).toUpperCase() + e4.text.slice(1)) + `. Then fine tune with the arrows and set ${word} 4.`
         + (e4.in_bounds ? "" : " <span class=bad>Outside the allowed area: jog there instead.</span>");
     }
     const res = (S.metrics && S.metrics.residuals_mm) || null;
     const lim = S.config.residual_limit_mm;
     const mt = $("marks");
-    mt.innerHTML = S.mode ? `<tr><th>#</th><th>corner</th><th>units</th><th>${S.mode === "full" ? "residual" : ""}</th><th></th></tr>` : "";
+    const corners = S.mode === "corners", stat = S.mark_status || [];
+    mt.innerHTML = S.mode ? `<tr><th>#</th><th>corner</th><th>${corners ? "state" : "units"}</th><th>${S.mode === "full" || corners ? "residual" : ""}</th><th></th></tr>` : "";
     for (let i = 0; i < nMarks && S.mode; i++) {
       const n = i + 1, mu = S.marks_units[i], used = req.includes(n);
       const pred = S.predicted && S.predicted[String(n)];
       const tr = document.createElement("tr"); if (n === nm) tr.className = "mark-next";
-      const unitsTxt = mu ? mu.join(", ") : (pred && !used ? `<span class=small>predicted ${pred.join(", ")}</span>` : "–");
+      let unitsTxt = mu ? mu.join(", ") : (pred && !used ? `<span class=small>predicted ${pred.join(", ")}</span>` : "–");
+      if (corners) {
+        const k = stat[i] || "pending";
+        const label = {set: "set", predicted: "predicted", skipped: "skipped (from model)", expected: "expected", pending: "–"}[k];
+        unitsTxt = `<span class="pt-status ${k}">${label}</span>` + (mu ? ` <span class=small>${mu.join(", ")}</span>` : pred ? ` <span class=small>${pred.join(", ")}</span>` : "");
+      }
       let resTxt = res && res[i] != null ? `<span class=${res[i] > lim ? "bad" : "good"}>${fmt(res[i], 2)} mm</span>` : "";
       if (S.mode === "quick" && !used) resTxt = "<span class=small>check</span>";
       tr.innerHTML = `<td>${n}</td><td>${CORNERS[n]}</td><td>${unitsTxt}</td><td>${resTxt}</td><td></td>`;
       const td = tr.lastChild;
       const btn = (t, f, dis, title) => { const b = document.createElement("button"); b.textContent = t; b.onclick = f; b.disabled = dis; if (title) b.title = title; td.appendChild(b); };
-      if (mu) {
+      if (corners && (S.optional_marks || []).includes(n) && !mu) {
+        // points 2 and 3: predicted from 1 and 4 (go there, fine tune, set) or skipped (taken from the model)
+        const can = !!pred;
+        btn("Go to", () => api("/api/goto-predicted", {n}), !connected || busy || !can, "Move to where the model puts this corner; then fine tune with a jog");
+        btn("Set", async () => { await api("/api/mark", {n}); step = 10; renderJogSteps(); }, !connected || busy || !can, "Use the head's position now as this point");
+        if (stat[i] !== "skipped") btn("Skip", () => api("/api/skip-mark", {n}), busy || !can, "Leave it out: the model supplies it");
+      } else if (mu) {
         btn("Go to", () => api("/api/goto-mark", {n}), !connected || busy);
         btn("Clear", () => api("/api/clear-mark", {n}), busy);
       } else if (pred && !used) {
@@ -1159,6 +1198,7 @@ function render() {
       }
       mt.appendChild(tr);
     }
+    if (corners && S.registered) mt.insertAdjacentHTML("beforeend", `<tr><td colspan=5 class=small>${(S.skipped_marks || []).length ? "Skipped points are taken from the model: a rigid rectangle through points 1 and 4, rotation and scale from those two." : "Points 2 and 3 are optional: skip them for a rigid rectangle through points 1 and 4."}</td></tr>`);
     const m = S.metrics;
     const msgs = m ? [...m.refusals.map(x => `<div class=bad>✖ ${esc(x)}</div>`), ...m.warnings.map(x => `<div class=warn>⚠ ${esc(x)}</div>`)].join("") : "";
     $("calNote").innerHTML = (S.calibration_note ? `<div class=${S.calibration_note.startsWith("Saved") ? "okbox" : "note"}>${esc(S.calibration_note)}</div>` : "")
