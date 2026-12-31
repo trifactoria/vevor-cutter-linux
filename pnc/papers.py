@@ -2,7 +2,12 @@
 
 job.json "paper" is one of PAPERS.  Older jobs have only "labels":
 "2x-half-letter" maps to the label sheet, "none" to plain paper.  The label
-seam check applies to label sheets only.  The cutter has no force or depth
+seam check applies to label sheets only.
+
+"backed": the material has an adhesive backing sheet (vinyl, sticker/label stock) that holds the cut pieces, so
+its cuts stay closed.  Everything else (plain paper, cardstock, photo paper, a carrier) is NOT backed: job makers
+cut it as a perforation (tiny uncut bridges) by default, see stickers/perforate.py `wants_perforation`.  A new
+paper type must say which it is; `is_backed` treats an unknown key as not backed.  The cutter has no force or depth
 command (they are set on the panel), so the depth is an instruction.
 """
 
@@ -17,30 +22,35 @@ PAPERS = {
         "detail": "Letter sheet with 2 half-letter labels (seam at 5.5 in)",
         "load": "Print first, then load the printed label sheet face up, top edge first.",
         "cut": "kiss", "depth": KISS, "seam": True, "print": True,
+        "backed": True,
     },
     "cardstock-65lb": {
         "label": "Cardstock 65 lb",
         "detail": "Letter cardstock, 65 lb (176 g/m²)",
         "load": "Print first, then load the printed cardstock face up, top edge first.",
         "cut": "through", "depth": THROUGH, "seam": False, "print": True,
+        "backed": False,
     },
     "cardstock-80lb": {
         "label": "Cardstock 80 lb",
         "detail": "Letter cardstock, 80 lb (216 g/m²)",
         "load": "Print first, then load the printed cardstock face up, top edge first.",
         "cut": "through", "depth": THROUGH, "seam": False, "print": True,
+        "backed": False,
     },
     "cardstock-100lb": {
         "label": "Cover stock 100 lb",
         "detail": "Letter cover stock, 100 lb (270 g/m²)",
         "load": "Print first, then load the printed cover stock face up, top edge first.",
         "cut": "through", "depth": THROUGH, "seam": False, "print": True,
+        "backed": False,
     },
     "plain": {
         "label": "Plain paper",
         "detail": "Letter copy paper",
         "load": "Print first, then load the printed sheet face up, top edge first.",
         "cut": "through", "depth": THROUGH, "seam": False, "print": True,
+        "backed": False,
     },
     "photo-glossy": {
         "label": "Glossy photo paper",
@@ -48,6 +58,7 @@ PAPERS = {
         "load": "Print first (photo quality, actual size), let the ink dry, then load the printed sheet "
                 "face up, top edge first. Cut the 1 in test square first and check it before the photos.",
         "cut": "through", "depth": THROUGH, "seam": False, "print": True,
+        "backed": False,
     },
     "photo-glossy-carrier": {
         "label": "Glossy photo paper on a carrier",
@@ -57,6 +68,7 @@ PAPERS = {
                 "on the carrier on all four edges, then load the CARRIER face up, top edge first, so the "
                 "rollers grip the carrier. The panel origin is the carrier's top-left corner.",
         "cut": "through", "depth": THROUGH, "seam": False, "print": True,
+        "backed": False,
     },
     "vinyl": {
         "label": "Vinyl",
@@ -64,6 +76,7 @@ PAPERS = {
         "load": "Load the vinyl shiny backing down (heat-transfer vinyl: shiny side down, so "
                 "the design must be mirrored), with the rollers on the grit.",
         "cut": "kiss", "depth": KISS, "seam": False, "print": False,
+        "backed": True,
     },
 }
 
@@ -91,3 +104,8 @@ def info(paper):
     if paper not in PAPERS:
         return None
     return dict(PAPERS[paper], key=paper)
+
+
+def is_backed(paper):
+    """True for material with an adhesive backing sheet (closed cuts); unknown keys and None: False."""
+    return bool(PAPERS.get(paper, {}).get("backed", False))

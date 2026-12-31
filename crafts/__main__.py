@@ -20,6 +20,20 @@ from . import spec as specmod
 from .images import ROLES, ImageSet, config_path
 
 
+def _perforate_args(ap):
+    g = ap.add_mutually_exclusive_group()
+    g.add_argument("--perforate", action="store_true",
+                   help="cut the plain straight outer edges as a perforation (tiny bridges) whatever the paper")
+    g.add_argument("--closed-cuts", action="store_true",
+                   help="closed cuts whatever the paper (default: perforated on paper without a backing; "
+                        "the fold/glue flaps are never perforated)")
+
+
+def _perforate_set(a):
+    from stickers import perforate as PF
+    PF.set_forced(True if a.perforate else False if a.closed_cuts else None)
+
+
 def letters_main(argv):
     ap = argparse.ArgumentParser(prog="vevor-crafts letters",
                                  description="Big 3D paper letters from any font: front, back, wall strips and ribs "
@@ -66,7 +80,9 @@ def letters_main(argv):
     ap.add_argument("--instructions-only", metavar="FOLDER",
                     help="rewrite only the instruction PDFs of this existing job (same TEXT and options; every "
                          "cut file must come out identical, else nothing is written)")
+    _perforate_args(ap)
     a = ap.parse_args(argv)
+    _perforate_set(a)
     if not 3.0 <= a.height <= 9.0:
         ap.error("--height: 3 to 9 inches (a sheet is 11 in with the marks)")
     if not 0.5 <= a.depth <= 3.0:
@@ -131,7 +147,9 @@ def main(argv=None):
     ap.add_argument("--duplex", choices=["long", "short"],
                     help="card-xmas and dodeca: also write print-duplex.pdf, the print plus a back page with the "
                          "fold lines (seen from the back) and outlines, for printing on both sides")
+    _perforate_args(ap)
     a = ap.parse_args(argv)
+    _perforate_set(a)
     if a.what == "roles":
         for r, desc in ROLES.items():
             print(f"{r:16s} {desc}")

@@ -29,7 +29,7 @@ from . import instructions as ins
 from . import letterparts as lp
 from . import pattern as pat
 from . import thinfeat
-from .common import (CUT_MAX_Y_IN, DPI, MARK_CLEAR_IN, MARKS_IN, PAGE_IN, CutSheet, draw_crosshairs,
+from .common import (PERFORATION_STEP, CUT_MAX_Y_IN, DPI, MARK_CLEAR_IN, MARKS_IN, PAGE_IN, CutSheet, draw_crosshairs,
                      font, jobs_dir, new_page, preview, save_pdf)
 
 PAPER = "cardstock-65lb"           # legacy single paper (build_project(paper=...))
@@ -1111,7 +1111,7 @@ def word_page(word, table):
 def build_project(text, out_dir=None, date=None, height=8.5, depth=DEFAULT_DEPTH, ribs=3, name=None, dpi=DPI,
                   paper=None, template_dir=None, log=None, font=None, min_feature=DEFAULT_MIN_FEATURE_MM,
                   thin="thicken", slug=None, pattern=None, pattern_scale=pat.DEFAULT_SCALE_IN, guides=None,
-                  duplex=dx.DEFAULT_EDGE, tabs=DEFAULT_TABS, flat_base=None):
+                  duplex=dx.DEFAULT_EDGE, tabs=DEFAULT_TABS, flat_base=None, perforate=None):
     """Write one project folder with a page group per distinct glyph.  Returns (folder, letters)
     where letters lists every part's Letter; the Word is folder-independent and on `build_project.word`.
     paper=None puts faces on 80 lb and walls and ribs on 100 lb sheets; a paper name puts everything
@@ -1124,7 +1124,11 @@ def build_project(text, out_dir=None, date=None, height=8.5, depth=DEFAULT_DEPTH
     tabs: "v" (flaps on the faces along straight runs, V-cut teeth on the wall strip along curves) or
     "classic" (glue tabs on the wall strip all round, as before); job.json keeps it as "tabs".
     flat_base: inches (flatbase.py) to cut every letter flat at the bottom with a BASE plate (and a FOOT
-    where it needs one), so it stands on a desk; job.json keeps "flat_base_in" and "standing"."""
+    where it needs one), so it stands on a desk; job.json keeps "flat_base_in" and "standing".
+    perforate: True / False forces the cut files as perforations (tiny bridges on the plain straight outer edges,
+    stickers/perforate.py) / closed; None follows stickers.perforate.FORCED, then each page's paper (all the
+    letters' papers are unbacked: perforated).  The page's "perforated" key says what was written."""
+    from stickers import perforate as PF
     dx.check_edge(duplex)
     guides = guides or ("back" if pattern is not None else "front")
     if guides not in ("front", "back"):
@@ -1141,6 +1145,7 @@ def build_project(text, out_dir=None, date=None, height=8.5, depth=DEFAULT_DEPTH
         slug = "paper-letters-" + "".join(c.lower() if c.isascii() and c.isalnum() else "" for c in word.chars)
     folder = Path(out_dir or jobs_dir()) / f"{date}-{slug}"
     pages = []
+    perf_reports = []
     letters_ = [L for g in word.glyphs for L in g.parts]
     table = {}
     for g in word.glyphs:
@@ -1152,22 +1157,27 @@ def build_project(text, out_dir=None, date=None, height=8.5, depth=DEFAULT_DEPTH
             d = folder / "pages" / pid
             d.mkdir(parents=True, exist_ok=True)
             save_pdf(d / "print.pdf", [page], dpi)
-            (d / "cut.svg").write_text(cs.svg(folds=True))
-            preview(page, cs).save(d / "preview.png", optimize=True)
             pg_paper = paper or (FACE_PAPER if kind == "faces" else WALL_PAPER)
+            use_perf = PF.wants_perforation(pg_paper, PF.FORCED if perforate is None else perforate)
+            (d / "cut.svg").write_text(cs.svg(folds=True, perforate=use_perf))
+            preview(page, cs).save(d / "preview.png", optimize=True)
             entry = {
                 "id": pid, "title": title, "description": desc, "paper": pg_paper,
                 "group": g.ch, "group_title": f"Letter {g.ch}",
                 "cut": f"pages/{pid}/cut.svg", "print": f"pages/{pid}/print.pdf",
                 "preview": f"pages/{pid}/preview.png", "stickers": len(sh.placed),
                 "marks_in": [list(m) for m in MARKS_IN], "steps": PAGE_STEPS}
+            if use_perf:
+                entry["perforated"] = True
+                entry["steps"] = list(entry["steps"]) + [PERFORATION_STEP]
+                perf_reports.append(cs.perforated_cuts()[1])
             if back is not None:
                 dx.write_duplex(d / "print-duplex.pdf", page, back, dpi)
                 entry["print_duplex"] = f"pages/{pid}/print-duplex.pdf"
                 entry["steps"] = PAGE_STEPS_DUPLEX
             pages.append(entry)
             if template_dir:
-                export_template(None, pid, page, cs, template_dir, back=back)
+                export_template(None, pid, page, cs, template_dir, back=back, perforate=use_perf)
     folder.mkdir(parents=True, exist_ok=True)
     word_preview(word, pattern=pt).save(folder / "word-preview.png", optimize=True)
     word_oblique(word, pattern=pt).save(folder / "word-assembled.png", optimize=True)
@@ -1198,6 +1208,10 @@ def build_project(text, out_dir=None, date=None, height=8.5, depth=DEFAULT_DEPTH
            "steps": JOB_STEPS if pt is None else JOB_STEPS_PATTERN, "letter_instructions": letter_files,
            "text": text, "font_file": str(Path(font).resolve()) if font else None, "ribs": ribs, "tabs": tabs,
            "pages": pages}
+    if perf_reports:
+        job["perforated"] = True
+        job["notes"] += " " + PF.Report.total(perf_reports).note()
+        job["steps"] = list(job["steps"]) + [PERFORATION_STEP]
     if flat_base is not None:
         job["flat_base_in"] = flat_base
         job["standing"] = word.standing()
@@ -1256,7 +1270,7 @@ def rewrite_instructions(folder, text, font=None, height=8.5, depth=DEFAULT_DEPT
             if pid not in by_id:
                 raise LayoutError(f"{pid}: not in {folder / 'job.json'} (different word or options?)")
             _, cs = render_sheet(sh, "", dpi=30, guides="back")
-            if (folder / by_id[pid]["cut"]).read_text() != cs.svg(folds=True):
+            if (folder / by_id[pid]["cut"]).read_text() != cs.svg(folds=True, perforate=bool(by_id[pid].get("perforated"))):
                 raise LayoutError(f"{pid}: the cut file differs from a fresh build (different word or options?)")
     if len(by_id) != sum(t["total"] for t in table.values()):
         raise LayoutError("the job has a different number of pages than a fresh build")
@@ -1273,12 +1287,12 @@ def rewrite_instructions(folder, text, font=None, height=8.5, depth=DEFAULT_DEPT
     return files
 
 
-def export_template(letter, pid, page, cs, folder, back=None):
+def export_template(letter, pid, page, cs, folder, back=None, perforate=False):
     """The same geometry as a sellable template: one SVG (cut red, fold green, marks blue) and one
     print PDF per sheet, named after the letter and the sheet (two pages, front and back, when the
     guides are on the back)."""
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / f"{pid}.svg").write_text(cs.svg(folds=True))
+    (folder / f"{pid}.svg").write_text(cs.svg(folds=True, perforate=perforate))
     save_pdf(folder / f"{pid}.pdf", [page] if back is None else [page, back])
     return folder / f"{pid}.svg", folder / f"{pid}.pdf"

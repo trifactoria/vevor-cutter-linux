@@ -960,7 +960,7 @@ def add_tag_pages(folder, style_ids, items=None, blank_preview=False, log=print)
             pid = sid if len(sheets) == 1 else f"{sid}-{n + 1}"
             title = st.title if len(sheets) == 1 else f"{st.title} {n + 1}/{len(sheets)}"
             J.write_page_files(folder / "pages" / pid, f"{job['name']} / {title}", placed, blank_preview,
-                               seam=paper.startswith("labels"))
+                               seam=paper.startswith("labels"), paper=paper)
             entry = J.page_entry(pid, title, f"pages/{pid}", len(placed), f"{st.desc}; {len(placed)} on this sheet",
                                  job.get("steps"), paper)
             ids = [p["id"] for p in pages]

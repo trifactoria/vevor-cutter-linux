@@ -186,7 +186,9 @@ class Project(unittest.TestCase):
             self.assertEqual(p["stickers"], 3)
             self.assertEqual(len(p["marks_in"]), 4)
             svg = (folder / p["cut"]).read_text()
-            self.assertEqual(svg.count('stroke="red"'), 6)          # 3 outlines + 3 stem holes
+            # cardstock is perforated: each leaf outline (no straight run) is two cut segments, plus 3 closed stem holes
+            self.assertEqual(svg.count('stroke="red"'), 9)
+            self.assertEqual(svg.count('Z"/>'), 3)
             self.assertTrue((folder / p["print"]).exists())
         with self.assertRaises(FileExistsError):
             LV.make_project([self.sheet], ["A"], ["one", "two", "three"], jobs_dir=self.tmp.name, date="2026-01-02")

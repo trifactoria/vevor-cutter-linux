@@ -59,8 +59,9 @@ CARRIER_STEPS = [
     "in the margin) and check them: the blade also scores the carrier, so use the lightest force that cuts through.",
     "Cut the photos.",
 ]
-TABS_STEP = ("The photos are cut as a perforation (short uncut bridges): release each one by hand along the "
-             "perforation after the sheet is off the machine; the bridges keep the sheet strong while it rolls.")
+TABS_STEP = ("The photos are cut as a perforation (tiny uncut bridges, about 0.5 mm; photo paper has no backing sheet): "
+             "the bridges keep each photo in the sheet so it cannot slide under it and be cut again. Release each "
+             "photo by hand along the perforation after the sheet is off the machine.")
 
 # Rollers and the carrier.  Not measured: the SK720T's pinch rollers grip the loaded material near its edges, and the
 # crosshair layout already keeps the last mark 1 in from the bottom because the rollers lose the paper there.  So the
@@ -676,7 +677,7 @@ def write_job(folder, name, pieces, bleed=0.0, notes="", created=None, warnings=
         note.append(f"tabs: bridges of {tabs.gap:g} in, "
                     + (f"cut segments up to {tabs.cut:g} in" if tabs.cut is not None else
                        f"{tabs.bridges} per side" if tabs.bridges else "1 to 3 per side by side length")
-                    + "; open paths are the cut segments")
+                    + "; open paths are the cut segments; perforation applied because the material has no backing sheet")
     if carrier:
         note.append(f"material: the {carrier.w:g} x {carrier.h:g} in carrier; the sheet's top-left corner is at "
                     f"({carrier.x:g}, {carrier.y:g}) in; paths and crosshairs are in carrier coordinates")

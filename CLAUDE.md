@@ -106,7 +106,7 @@ optical eye, no contour-cut support) from Linux.
 - `photos/`: `vevor-photos LAYOUT.json | --image F --size WxH [--bleed IN]`: cropped pictures at true size (print.pdf written by
   `photos/pdfimg.py`, JPEG embedded as-is) + rectangle/rounded cut lines (+ a 1 x 1 in test square only with `--test-square` / `"test_square": true`; no room = warning; convenience checks are stderr warnings, `--no-test-square` is a no-op), the sticker crosshairs
   (`stickers.layout`), paper `photo-glossy` (pnc/papers.py, not cut-tested). Tests `tests/test_photos.py`, pictures
-  `scripts/photos-pictures.py`. `--tabs` / `"tabs"` (`--tab-gap` 0.06 in, `--tab-cut` 0.5 in, `--tabs-off`): photos cut as a
+  `scripts/photos-pictures.py`. `--tabs` / `"tabs"` (`--tab-gap` 0.02 in = 0.5 mm, `--tab-cut` 0.5 in, `--tabs-off` / `--closed-cuts`; on by default, see the perforation rule below): photos cut as a
   perforation (`stickers/perforate.py`, `Piece.cut_paths`, open paths in cut.svg via `stickers.job.cut_svg(closed=)`; a bridge
   centred on each straight side, none inside the corner radius; the test square comes closed + perforated). `--carrier WxH
   [--carrier-offset X,Y]` / `"carrier"`: sheet taped on a carrier, cut.svg and marks in carrier coordinates, paper
@@ -189,6 +189,18 @@ optical eye, no contour-cut support) from Linux.
   (state `expected_mark4`, needs mark 1 set in this run + arrows confirmed), `goto_expected` /
   `/api/goto-expected` (goto's bounds). Tests `tests/test_pnc_mark4.py`, screenshots
   `scripts/pnc-duplex-screenshots.py`.
+- Perforation rule (`stickers/perforate.py`, `pnc/papers.py` `backed`): material without an adhesive backing (plain,
+  cardstock, photo paper, carrier; unknown paper keys count as not backed) is cut as a perforation by default, backed
+  material (vinyl, label sheets) keeps closed cuts, byte-identical to before. ONE helper: `wants_perforation(paper,
+  forced)`; `perforate_paths(paths, folds)` / `perforate_outline` for makers that hold polylines (straight runs >= 1 in get
+  1/2/3 bridges of 0.02 in, none within 0.25 in of a corner; no bridge at all -> two on the longest corner-to-corner
+  stretch; fold lines, flaps (outline stretches leaving a fold line and returning to it), edges on a fold, holes and open
+  paths stay as they are; unsafe pieces stay closed and are listed in `Report.left_closed`). Callers: `stickers.job.
+  write_page_files/write_project(paper, perforate)` (flags `--tabs` / `--tabs-off|--closed-cuts` via
+  `perforate.set_forced`), `crafts.common.CutSheet.svg(perforate=)` + `write_job(perforate=)` + `letters.build_project(
+  perforate=)` (`--perforate` / `--closed-cuts`; job/page key `"perforated"`, `--instructions-only` honours it),
+  `photos` (default `Tabs()` when the paper is not backed). Tests `tests/test_perforation.py`, pictures
+  `scripts/perforation-pictures.py`. README section "Perforated cuts on material without a backing".
 - Cutter facts used by pnc: usblp (`/dev/usb/lp*`) gives EIO, so raw libusb
   is used (interface 0, bulk OUT 0x02). There's no position readback, and the
   position survives reconnects. Machine +X is paper feed (down the page) and
