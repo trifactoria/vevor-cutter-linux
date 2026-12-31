@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# vevor-stencils launcher: a sheet of black designs to a stencil-film print-and-cut job folder.
+#   vevor-stencils SHEET.png --list                  # contact sheet with numbers, nothing else
+#   vevor-stencils SHEET.png --pick 3,7,12 [--width-in 4] [--tie-mm 1.0]
+#   vevor-stencils --tie-test
+set -euo pipefail
+
+SELF="$(readlink -f "${BASH_SOURCE[0]}")"
+ROOT="$(cd "$(dirname "$SELF")/.." && pwd)"
+export PYTHONPATH="$ROOT${PYTHONPATH:+:$PYTHONPATH}"
+
+if ! command -v uv >/dev/null 2>&1; then
+  echo "vevor-stencils: uv not found; using python3 (needs numpy, Pillow, opencv)." >&2
+  exec python3 -m stencils "$@"
+fi
+exec uv run --no-project --quiet --with numpy --with pillow --with opencv-python-headless python -m stencils "$@"

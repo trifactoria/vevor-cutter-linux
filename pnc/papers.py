@@ -9,6 +9,10 @@ its cuts stay closed.  Everything else (plain paper, cardstock, photo paper, a c
 cut it as a perforation (tiny uncut bridges) by default, see stickers/perforate.py `wants_perforation`.  A new
 paper type must say which it is; `is_backed` treats an unknown key as not backed.  The cutter has no force or depth
 command (they are set on the panel), so the depth is an instruction.
+
+"perforate": optional.  False = never perforate by default even though the material is not backed (a stencil is
+cut out whole and held by its ties; bridges in its outline would be wrong).  Absent = perforate when not backed.
+An explicit --tabs / --perforate still wins (stickers.perforate.wants_perforation).
 """
 
 KISS = ("Kiss cut: through the top layer only, not the backing. Blade barely out "
@@ -70,6 +74,17 @@ PAPERS = {
         "cut": "through", "depth": THROUGH, "seam": False, "print": True,
         "backed": False,
     },
+    "stencil-film": {
+        "label": "Stencil film",
+        "detail": "Clear polypropylene or PET stencil film, about 0.15 to 0.25 mm (cut-out shapes held by ties, "
+                  "no printing, no perforation)",
+        "load": "Nothing is printed. Load the sheet of film flat and square, top edge first, the pinch rollers on its "
+                "edges; the sheet's four corners are the registration points.",
+        "cut": "through", "depth": ("Through-cut: the blade just through the film (0.15 to 0.25 mm), force high enough to cut "
+                                    "it clean without tearing at the ties. Cut a small design or the tie test first."),
+        "seam": False, "print": False,
+        "backed": False, "perforate": False,
+    },
     "vinyl": {
         "label": "Vinyl",
         "detail": "Adhesive or heat-transfer vinyl (no printing, no marks)",
@@ -104,6 +119,15 @@ def info(paper):
     if paper not in PAPERS:
         return None
     return dict(PAPERS[paper], key=paper)
+
+
+def perforates_by_default(paper):
+    """True when job makers cut this material as a perforation unless told otherwise: not backed, and the paper
+    does not opt out with "perforate": False.  Unknown keys and None count as not backed (True)."""
+    p = PAPERS.get(paper)
+    if p is None:
+        return True
+    return bool(p.get("perforate", not p.get("backed", False)))
 
 
 def is_backed(paper):
