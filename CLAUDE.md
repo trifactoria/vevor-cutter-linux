@@ -201,6 +201,15 @@ optical eye, no contour-cut support) from Linux.
   perforate=)` (`--perforate` / `--closed-cuts`; job/page key `"perforated"`, `--instructions-only` honours it),
   `photos` (default `Tabs()` when the paper is not backed). Tests `tests/test_perforation.py`, pictures
   `scripts/perforation-pictures.py`. README section "Perforated cuts on material without a backing".
+- `stencils/`: `vevor-stencils SHEET.png --list|--pick 3,7|--all [--invert] [--width-in 4] [--tie-mm 1.0] [--ties N] [--sheet 12x12]`
+  and `--tie-test`: paint stencils on stencil film from a picture of black shapes on white. `split.py` (clusters of ink with a merge
+  distance, specks dropped, reading-order numbers, contact sheet), `ties.py` (cut mask at 16 px/mm, islands = enclosed film, ties =
+  film strips painted across the narrowest straight spot of the band, 1-3 by size, relaxed in levels; own corner-keeping smoothing;
+  `Stencil`, `Tie`, `Island`), `job.py` (`Piece`, packing with photos' MaxRects + `Setup` in corners mode, margins 0.25 in,
+  job.json `kind: stencils`, paper `stencil-film`, `tie_mm`, no print, closed paths only), `render.py`, `synthetic.py` (drawn Art Deco
+  sheet for tests and pictures). Paper `stencil-film` (`pnc/papers.py`): not backed and `"perforate": false`;
+  `papers.perforates_by_default` is what `stickers.perforate.wants_perforation` asks. Tests `tests/test_stencils.py`, pictures
+  `scripts/stencils-pictures.py`, README section "Paint stencils on stencil film".
 - Cutter facts used by pnc: usblp (`/dev/usb/lp*`) gives EIO, so raw libusb
   is used (interface 0, bulk OUT 0x02). There's no position readback, and the
   position survives reconnects. Machine +X is paper feed (down the page) and

@@ -154,11 +154,12 @@ FOLD_NEAR_IN = 0.02         # a run that starts or ends on a fold line belongs t
 def wants_perforation(paper, forced=None):
     """True when a job on this paper (a pnc/papers.py key) is cut as a perforation.
     forced: True (--tabs / --perforate), False (--tabs-off / --closed-cuts) or None (decide by the material:
-    perforate unless it is backed).  An unknown paper counts as not backed."""
+    perforate unless it is backed or the paper says "perforate": False, like stencil film).  An unknown paper
+    counts as not backed."""
     if forced is not None:
         return bool(forced)
     from pnc import papers
-    return not papers.is_backed(paper)
+    return papers.perforates_by_default(paper)
 
 
 # one process-wide choice for the command-line tools (None: by material); set by the CLIs from their flags

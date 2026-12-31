@@ -10,7 +10,7 @@ All the pictures below are made from the demo data in this repo (made-up shapes,
 
 ## Contents
 
-- [The tour](#the-tour): [print and cut](#print-and-cut-vevor-pnc) · [calibrate size](#calibrate-size) · [stickers and labels](#stickers-labels-and-hang-tags-vevor-stickers) · [photos](#photos-at-frame-sizes-vevor-photos) · [3D paper letters](#3d-paper-letters-vevor-crafts-letters) · [canvas stencils](#canvas-stencils)
+- [The tour](#the-tour): [print and cut](#print-and-cut-vevor-pnc) · [calibrate size](#calibrate-size) · [stickers and labels](#stickers-labels-and-hang-tags-vevor-stickers) · [photos](#photos-at-frame-sizes-vevor-photos) · [3D paper letters](#3d-paper-letters-vevor-crafts-letters) · [paint stencils](#paint-stencils-on-stencil-film-vevor-stencils) · [canvas stencils](#canvas-stencils)
 - [Install and requirements](#requirements) · [Print and cut in detail](#print-and-cut-stickers) · [Sticker sheets in detail](#make-sticker-sheets) · [Crafts](#crafts)
 - [Legacy Inkcut route](#legacy-inkcut-route) · [Troubleshooting](#troubleshooting)
 
@@ -243,6 +243,33 @@ Glue tabs, `--tabs classic` above and the default `--tabs v` below (V-cut teeth 
 ![classic and V tabs](docs/img/readme-letters-tabs.png)
 
 Output: `~/Stickers/jobs/<date>-paper-letters-<word>/` with `job.json` (one page per sheet, grouped by letter), `pages/`, `instructions.pdf`, one `instructions-<letter>.pdf` per letter, `word-preview.png`, `word-assembled.png` and `thin-features.png`. Open it in `vevor-pnc`: pick a letter in the page picker, print its sheets, cut them. Notes from the tests: with the default Poppins font `--flat-base` currently stops with "glue tab ... reaches out of the letter" and mixed-case words such as `Curly` in Shrikhand stop with "base corners are not on the outer contour"; capitals in Shrikhand and `Hay` in Shrikhand work. More: [docs/paper-letters.md](docs/paper-letters.md), [docs/duplex-and-printing.md](docs/duplex-and-printing.md), [crafts/README.md](crafts/README.md). The same tool also makes a pop-up card, flexagons and a dodecahedron ornament (see [Crafts](#crafts)).
+
+### Paint stencils on stencil film (`vevor-stencils`)
+
+A sheet picture of black designs (Art Deco or Art Nouveau silhouettes, say) to **paint stencils** cut in stencil film (clear polypropylene or PET, the plastic of a shopping bag's bottom insert, about 0.15 to 0.25 mm), with **ties** small enough to paint through. **Black is cut out** (the paint goes through), white stays; `--invert` swaps that. Nothing is printed and nothing is perforated: a stencil is a cut-out shape held by its ties. Paper type "Stencil film" (`pnc/papers.py`: not backed, but `"perforate": false`, so the perforation-by-default rule of [Perforated cuts](#perforated-cuts-on-material-without-a-backing) does not apply; `--tabs`-style forcing still wins for other makers).
+
+```bash
+./scripts/vevor-stencils SHEET.png --list                  # numbers every design, writes ./SHEET-designs.png, nothing else
+./scripts/vevor-stencils SHEET.png --pick 3,7,12           # or 2-5,9, or --all
+./scripts/vevor-stencils SHEET.png --pick 3,7 --width-in 5 --tie-mm 1.5 --sheet 12x18
+./scripts/vevor-stencils --tie-test                        # the tie test strip (below)
+```
+
+The picture is split into designs: clusters of ink (shapes closer than `--merge` px, default 0.8 % of the sheet, belong together; a dot inside a ring belongs to the ring; clusters under `--min-size` of the sheet are specks and dropped), numbered in reading order. `--list` writes the contact sheet with the numbers so you can choose. Each chosen design is scaled to `--width-in` (default 4, aspect kept; shrunk with a warning if it cannot fit the sheet), traced and packed on the sheet (default **12 x 12 in**, margins 0.25 in, gaps 0.25 in, `--sheet WxH`, `--margin`, `--gap`, `--no-rotate`, `--keep-order`) with the MaxRects packer of `vevor-photos`; **the sheet's four corners are the registration** (Corners mode in `vevor-pnc`). Output: `~/Stickers/jobs/<date>-stencils-<name>/` with `job.json`, `cut.svg`, `preview.png` (the numbers are drawn there, not cut) and `contact-sheet.png` (the chosen designs boxed in green); the design numbers, sizes and places are also in the job notes.
+
+<img src="docs/img/stencils-contact.png" width="420" alt="contact sheet with design numbers"> <img src="docs/img/stencils-job.png" width="300" alt="the packed job: cut-out areas dark, cut lines red, ties as green rings">
+
+**Tracing.** The ink is thresholded on a raster of 16 px/mm (a smooth up-scaling, so a 1000 px sheet traced at 4 in still has soft edges), specks under 0.6 mm2 are dropped, and the outline is smoothed (gaussian 0.2 mm along the outline, simplified within 0.03 mm) with **real corners kept exactly** (a turn over 50 degrees within 0.8 mm stays at the corner pixel). A circle traces within 0.1 mm and a square keeps its corners (tests). The cut-out area comes out 0.03 mm smaller all round (the outline runs through the edge pixels' centres). It reuses the smoothing helpers of `stickers/trace.py` but not its silhouette tracer (that one fills every hole; a stencil needs them).
+
+**Islands and ties.** White that is completely enclosed by cut-out area (the middle of an O, a petal, a gap between branches) would fall out of the film. Many designs already join such areas to the film with thin white lines; those are **not** islands and get nothing. For every real island the maker adds ties, **1 to 3 by the island's size** (under 6 mm across 1, under 20 mm 2, else 3; `--ties N` fixes it). A tie is a strip of film `--tie-mm` wide left uncut across the cut-out band between the island and the film around it. (Not a gap in one cut line: a gap in the island's line alone would join the island to the cut-out piece, which is itself loose. The cut line stops on both sides of the strip and runs along its two long edges, so the outline is one closed path with a notch, and cut.svg has no open paths.) Where: the shortest crossing of the band, on a straight stretch of the island's edge (turn under 30 degrees over 4 mm, none within 2.5 mm of a corner), the strip meeting the far edge within 30 degrees of square, not on a tight curve; the strips are spread round the island and never touch another island. If a band is wider than 10 mm (or nothing better exists) the rules relax in two steps and the job warns that those ties are long: a long 1 mm tie is the weak spot, use a wider `--tie-mm`. Islands nested in islands are tied outwards one level at a time. An island narrower than 1.5 tie widths (or under 1.2 mm2) is cut out instead and the job says so.
+
+<img src="docs/img/stencils-design.png" width="360" alt="one traced design, ties as green strips with rings"> <img src="docs/img/stencils-tie-zoom.png" width="200" alt="a 1 mm tie, enlarged">
+
+**How thin can a tie be? Be careful.** **0.5 mm is too thin for stencil film on a blade cutter**: the blade lifts and swivels at the narrow ends of a strip, and the plastic tears at the tie, and a 0.5 mm strip of 0.2 mm film does not survive a brush. Typical stencil practice is about **1.5 to 3 mm on mylar**. The default here is **1.0 mm**, a compromise for small designs where bigger ties would show in the paint; the maker warns below 0.8 mm (`--tie-mm`, 0.2 to 10). None of this has been cut on the machine yet: **cut the tie test strip first** (`--tie-test`, 8.5 x 11 in by default): the same ring with ties of **0.4, 0.6, 0.8, 1.0, 1.5 and 2.0 mm**, two ties each, in that order left to right, top to bottom (labelled in the preview, not cut). Paint through it, peel it off, and use the smallest tie that survives (`--tie-mm`). Cut a corner of the sheet first to set blade depth and force.
+
+<img src="docs/img/stencils-tie-test.png" width="300" alt="the tie test strip">
+
+Not covered: white details thinner than a tie that are not enclosed (a thin white line that is part of the design stays as it is, however fragile), and the picture must be black shapes on white (a mostly dark picture gets a warning). Pictures from a drawn Art Deco-like sheet: `scripts/stencils-pictures.py OUT_DIR`; tests: `tests/test_stencils.py` (synthetic pictures only). The generated sheets of the real designs are the user's own and never go in the repo.
 
 ### Canvas stencils
 
