@@ -10,7 +10,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
-MERGE_FRAC = 0.008        # default merge distance: this fraction of the sheet's longer side (>= 2 px)
+DEFAULT_MERGE_PX = 3      # default merge distance in source pixels (2-4 split a tightly packed sheet right)
 SPECK_FRAC = 0.02         # a cluster whose longer side is under this fraction of the sheet's longer side is a speck
 INK_LEVEL = 128           # grey level below which a pixel is ink (after flattening alpha on white)
 
@@ -76,9 +76,8 @@ def _reading_order(boxes):
 def split_designs(gray, merge_px=None, speck_frac=SPECK_FRAC, level=INK_LEVEL):
     """The designs on the sheet, numbered from 1 in reading order: [Design]."""
     ink = ink_mask(gray, level)
-    h, w = ink.shape
-    big = max(h, w)
-    merge = max(2, int(round(MERGE_FRAC * big))) if merge_px is None else int(merge_px)
+    big = max(ink.shape)
+    merge = DEFAULT_MERGE_PX if merge_px is None else int(merge_px)
     k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * merge + 1, 2 * merge + 1))
     grown = cv2.dilate(ink, k) if merge > 0 else ink
     n, lab, stats, _ = cv2.connectedComponentsWithStats(grown, connectivity=8)
