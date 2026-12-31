@@ -110,7 +110,8 @@ class PhotoJobs(unittest.TestCase):
 
     def test_cut_svg_paths_and_marks(self):
         png = make_image(self.t / "a.png", 400, 500)
-        folder = self.run_cli(self.layout([{"file": str(png), "w_in": 4, "h_in": 5, "x_in": 1, "y_in": 1.5}]))
+        folder = self.run_cli(self.layout([{"file": str(png), "w_in": 4, "h_in": 5, "x_in": 1, "y_in": 1.5}]),
+                              "--registration", "crosshairs")
         svg = (folder / "cut.svg").read_text()
         self.assertEqual(svg.count('stroke="red"'), 2)          # photo + test square
         self.assertEqual(svg.count('stroke="blue"'), 4)         # the four crosshairs
@@ -131,7 +132,7 @@ class PhotoJobs(unittest.TestCase):
     def test_auto_placement_clear_of_marks_and_each_other(self):
         pngs = [make_image(self.t / f"{i}.png", 700, 1000, hue=i * 40) for i in range(2)]
         lay = self.layout([{"file": str(p), "w_in": 3.5, "h_in": 5} for p in pngs])
-        folder = self.run_cli(lay, "--bleed", "0.03")
+        folder = self.run_cli(lay, "--bleed", "0.03", "--registration", "crosshairs")
         job = json.loads((folder / "job.json").read_text())
         self.assertEqual(job["stickers"], 2)
         paths = [J.Piece("x", p["w_in"], p["h_in"], p["x_in"], p["y_in"]).path() for p in job["pieces"]]
@@ -144,7 +145,7 @@ class PhotoJobs(unittest.TestCase):
             with self.assertRaises(J.LayoutError):
                 p = J.Piece(png, 4, 5, pos["x_in"], pos["y_in"])
                 J.load_pieces([p])
-                J.write_job(self.t / "x", "n", [p])
+                J.write_job(self.t / "x", "n", [p], setup=J.Setup(J.REG_CROSSHAIRS))
         a, b = J.Piece(png, 4, 5, 1, 1.5), J.Piece(png, 4, 5, 4, 1.5)
         self.assertTrue(any("overlap" in m for m in J.check([a, b], 0.0)))
 
@@ -309,7 +310,8 @@ class TabsAndCarrierJobs(unittest.TestCase):
     def test_carrier_job(self):
         from pnc import svgjob
         png = make_image(self.t / "a.png", 400, 500)
-        folder = self.run_cli("--image", str(png), "--size", "4x5", "--tabs", "--carrier", "11x14")
+        folder = self.run_cli("--image", str(png), "--size", "4x5", "--tabs", "--carrier", "11x14",
+                              "--registration", "crosshairs")
         meta = self.jobj(folder)
         self.assertEqual(meta["paper"], "photo-glossy-carrier")
         self.assertEqual(meta["carrier"], {"w_in": 11.0, "h_in": 14.0, "x_in": 1.25, "y_in": 1.5})

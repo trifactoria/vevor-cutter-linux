@@ -42,16 +42,20 @@ class Pdf:
         self.content = []
         self.images = []        # (name, kind, data, size, cs)
 
-    def image(self, loaded, x_in, y_in, w_in, h_in, clip=None):
+    def image(self, loaded, x_in, y_in, w_in, h_in, clip=None, rotated=False):
         """Draw a loaded picture with its top-left at (x, y) inches from the top-left of the page.
-        clip: (x, y, w, h, r) inches, a rounded rectangle the picture is cut to."""
+        clip: (x, y, w, h, r) inches, a rounded rectangle the picture is cut to.  rotated: the picture is turned
+        90 degrees clockwise to fill the w x h box (the picture's own shape is h x w)."""
         kind, data, size, cs, _ = loaded
         name = f"Im{len(self.images) + 1}"
         self.images.append((name, kind, data, size, cs))
         c = ["q"]
         if clip:
             c.append(self._rrect(*clip) + " W n")
-        c.append(f"{w_in * PT:.4f} 0 0 {h_in * PT:.4f} {x_in * PT:.4f} {self.h - (y_in + h_in) * PT:.4f} cm /{name} Do Q")
+        if rotated:
+            c.append(f"0 {-h_in * PT:.4f} {w_in * PT:.4f} 0 {x_in * PT:.4f} {self.h - y_in * PT:.4f} cm /{name} Do Q")
+        else:
+            c.append(f"{w_in * PT:.4f} 0 0 {h_in * PT:.4f} {x_in * PT:.4f} {self.h - (y_in + h_in) * PT:.4f} cm /{name} Do Q")
         self.content.append("\n".join(c))
 
     def _rrect(self, x, y, w, h, r):

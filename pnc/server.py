@@ -321,6 +321,7 @@ def make_handler(sess, printer, allowed_hosts=()):
         "/api/mode": lambda b: sess.set_mode(b["mode"]),
         "/api/mark": lambda b: sess.set_mark(n(b)),
         "/api/clear-mark": lambda b: sess.clear_mark(n(b)),
+        "/api/skip-mark": lambda b: sess.skip_mark(n(b)),
         "/api/poke": lambda b: sess.poke(bool(b.get("confirm"))),
         "/api/cut": lambda b: sess.cut(bool(b.get("confirm")), bool(b.get("pen_test")),
                                        expect=b.get("expect")),

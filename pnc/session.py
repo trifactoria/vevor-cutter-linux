@@ -16,7 +16,7 @@ from .usbcutter import CutterError, SimulatedCutter, UsbCutter, device_present
 NEAR_STOP_MM = 2.0
 CORNER_INSET_MM = 2.0
 DRIFT_CROSS_MM = 1.0
-MODES = ("quick", "full")
+MODES = ("quick", "full", "corners")
 CALIBRATE_KIND = "calibrate-size"
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 
@@ -71,7 +71,9 @@ class Session:
         # loaded: a cut needs every required mark in here (safety rule: no cut
         # without a registration done in the same session)
         self.registered_marks = set()
-        self.mode = None             # "quick" (marks 1+4) or "full" (all marks)
+        # corners mode: points 2 and 3 the user skipped (taken from the model: a similarity through 1 and 4)
+        self.marks_skipped = set()
+        self.mode = None             # "quick" (marks 1+4), "full" (all marks) or "corners" (1+4, 2 and 3 optional)
         self.residual_limit = float(cfg.get("residual_limit_mm", 0.5))
         self.last_drift = None
         self.calibration_note = None
@@ -178,6 +180,7 @@ class Session:
             self.marks_override = None
             self.marks_units = []
             self.registered_marks = set()
+            self.marks_skipped = set()
             self._mark4_entry = None
             self.mode = None
             self.last_drift = None
@@ -229,9 +232,10 @@ class Session:
             if len(self.marks_units) != n:
                 self.marks_units = [None] * n
                 self.registered_marks = set()
+                self.marks_skipped = set()
             if self.job and n == 3:
                 self.mode = "full"          # old 3-mark sheets: full only
-            elif self.mode == "quick" and n != 4:
+            elif self.mode in ("quick", "corners") and n != 4:
                 self.mode = None
             self._log("job", svg=str(self.svg_path), pdf=self.pdf_path, page=self.page_id, folder=self.job_folder,
                       error=self.job_error, marks=self.job.marks if self.job else None)
@@ -356,8 +360,10 @@ class Session:
                 raise SessionError(self.job_error or "no job loaded")
             if self.vinyl:
                 raise SessionError("vinyl jobs have no registration: they cut at true size from the origin")
-            if mode == "quick" and not self.quick_available():
-                raise SessionError("quick mode needs a 4-mark sheet; this one has 3 marks, so use full")
+            if mode in ("quick", "corners") and not self.quick_available():
+                raise SessionError(f"{mode} mode needs a 4-mark sheet; this one has 3 marks, so use full")
+            if mode != self.mode:
+                self.marks_skipped = set()
             self.mode = mode
             self.calibration_note = None
             self._log("mode", mode=mode, calibration=self.calibration())
@@ -365,9 +371,47 @@ class Session:
     def required_marks(self):
         if not self.job or not self.mode:
             return []
-        if self.mode == "quick":
+        if self.mode in ("quick", "corners"):
             return [1, 4]
         return list(range(1, self.n_marks + 1))
+
+    def optional_marks(self):
+        """Corners mode: points 2 and 3 (top-right, bottom-left) may be set to sharpen the fit or skipped."""
+        return [2, 3] if self.mode == "corners" and self.n_marks == 4 else []
+
+    def mark_status(self):
+        """Per mark (a list, index n-1): "set", "skipped", "predicted" (the model knows where it is), "expected"
+        (mark 4, from mark 1 and the sheet size) or "pending"."""
+        out = []
+        t = self.transform()
+        for n in range(1, self.n_marks + 1):
+            if self.marks_units[n - 1] is not None:
+                out.append("set")
+            elif n in self.marks_skipped:
+                out.append("skipped")
+            elif t is not None and self.mode:
+                out.append("predicted")
+            elif n == 4 and self.expected_mark4() is not None:
+                out.append("expected")
+            else:
+                out.append("pending")
+        return out
+
+    def skip_mark(self, n):
+        """Corners mode: leave point 2 or 3 unset.  The fit then comes from the points that are set (1 and 4 at
+        least); a skipped point is where the model puts it."""
+        with self.lock:
+            self._require_idle()
+            self._mark_ok(n)
+            if n not in self.optional_marks():
+                raise SessionError("only points 2 and 3 can be skipped, in Corners mode")
+            if not {1, 4} <= self.registered_marks:
+                raise SessionError("set points 1 and 4 first")
+            self.marks_units[n - 1] = None
+            self.registered_marks.discard(n)
+            self.marks_skipped.add(n)
+            self.calibration_note = None
+            self._log("skip-mark", n=n)
 
     def calibration(self):
         return dict(self.cfg.get("machine_calibration") or affine.CAL_DEFAULT)
@@ -385,11 +429,15 @@ class Session:
             self._mark_ok(n)
             if not self.mode:
                 raise SessionError("choose Quick or Full first")
-            if n not in self.required_marks():
+            if n in self.optional_marks():
+                if not {1, 4} <= self.registered_marks:
+                    raise SessionError("set points 1 and 4 first: points 2 and 3 are then predicted from them")
+            elif n not in self.required_marks():
                 raise SessionError(f"quick mode uses marks 1 and 4; mark {n} is only a check "
                                    "(Go to mark {n}). Switch to Full to set it.".replace("{n}", str(n)))
             self.marks_units[n - 1] = self.position
             self.registered_marks.add(n)
+            self.marks_skipped.discard(n)
             self.calibration_note = None
             self._log("mark", n=n, units=self.position, mode=self.mode,
                       page_mm=self.job.marks[n - 1] if self.job else None)
@@ -611,6 +659,7 @@ class Session:
             self._mark_ok(n)
             self.marks_units[n - 1] = None
             self.registered_marks.discard(n)
+            self.marks_skipped.discard(n)
             self.calibration_note = None
             self._log("clear-mark", n=n)
 
@@ -686,7 +735,13 @@ class Session:
         page = [self.job.marks[n - 1] for n in req]
         units = [self.marks_units[n - 1] for n in req]
         try:
-            if self.mode == "quick":
+            if self.mode == "corners":
+                # every point that was set (1 and 4 always; 2 and 3 when set, not skipped): three or more are
+                # fitted (exact for three, least squares for four); with 1 and 4 only, a similarity + calibration
+                have = [n for n in range(1, self.n_marks + 1) if self.marks_units[n - 1] is not None]
+                if len(have) >= 3:
+                    return affine.fit_lsq([self.job.marks[n - 1] for n in have], [self.marks_units[n - 1] for n in have])
+            if self.mode in ("quick", "corners"):
                 pr, pd = cfgmod.page_vectors(self.cfg)
                 return affine.quick_fit(page[0], page[1], units[0], units[1], pr, pd, self.calibration())
             return affine.fit_lsq(page, units)
@@ -696,9 +751,13 @@ class Session:
     def residuals(self):
         """Full mode: each mark's distance from the fit, page mm."""
         t = self.transform()
-        if t is None or self.mode != "full":
+        if t is None or self.mode not in ("full", "corners"):
             return None
-        return affine.residuals_mm(t, self.job.marks, self.marks_units)
+        have = [n for n in range(1, self.n_marks + 1) if self.marks_units[n - 1] is not None]
+        if self.mode == "corners" and len(have) < 4:
+            return None
+        res = affine.residuals_mm(t, [self.job.marks[n - 1] for n in have], [self.marks_units[n - 1] for n in have])
+        return [res[have.index(n)] if n in have else None for n in range(1, self.n_marks + 1)]
 
     def metrics(self):
         if self.vinyl:
@@ -724,12 +783,17 @@ class Session:
         out = affine.metrics(t, self.upm, pr, pd, self.orientation_confirmed)
         out["mode"] = self.mode
         out["residuals_mm"] = None
-        if self.mode == "full":
+        if self.mode in ("full", "corners"):
             res = self.residuals()
             out["residuals_mm"] = res
-            msg = affine.residual_refusal(res, self.residual_limit)
+            msg = affine.residual_refusal(res, self.residual_limit) if res else None
             if msg:
                 out["refusals"].append(msg)
+            if self.mode == "corners":
+                got = [n for n in (2, 3) if n in self.marks_skipped]
+                if got:
+                    out["warnings"].append("point" + ("s " if len(got) > 1 else " ") + " and ".join(map(str, got))
+                                           + " skipped: taken from the model (a rigid rectangle through points 1 and 4)")
             if self.n_marks == 3:
                 out["warnings"].append("old 3-mark sheet: three marks fit exactly, so picks can't be checked")
         else:
@@ -982,6 +1046,8 @@ class Session:
                 "pdf_page": self.pdf_page,
                 "duplex": self.duplex,
                 "kind": self.job_meta.get("kind"),
+                "registration": self.job_meta.get("registration"),
+                "sheet": self.job_meta.get("sheet"),
                 "paper": papers.info(self.paper),
                 "vinyl": self.vinyl,
                 "width_mm": j.width_mm,
@@ -1005,6 +1071,9 @@ class Session:
             "mode": self.mode,
             "quick_available": self.quick_available(),
             "required_marks": req,
+            "optional_marks": self.optional_marks(),
+            "skipped_marks": sorted(self.marks_skipped),
+            "mark_status": self.mark_status() if self.job and self.mode else [],
             "next_mark": nxt,
             "near_targets": {str(n): self.near_target(n) for n in range(2, n_marks + 1)},
             "expected_mark4": self.expected_mark4(),
