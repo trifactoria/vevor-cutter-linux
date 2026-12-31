@@ -88,16 +88,23 @@ def render_preview(page, paths_in, scale=0.5, seam=True, marks=L.MARKS_IN):
     return Image.alpha_composite(im, ov).convert("RGB")
 
 
-def cut_svg(paths_in, marks_in=L.MARKS_IN):
+def cut_svg(paths_in, marks_in=L.MARKS_IN, page_in=None, closed=None, comments=()):
+    """cut.svg text.  page_in = (w, h) in inches when the material is not the letter page (a carrier);
+    closed = one bool per path (default all closed; an open path is a cut segment of a perforation);
+    comments = extra lines for XML comments."""
     f = lambda v: f"{v:.4f}"
-    out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{L.PAGE_W_IN}in" height="{L.PAGE_H_IN}in" '
-           f'viewBox="0 0 {L.PAGE_W_IN} {L.PAGE_H_IN}">']
+    pw, ph = page_in or (L.PAGE_W_IN, L.PAGE_H_IN)
+    out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{pw}in" height="{ph}in" '
+           f'viewBox="0 0 {pw} {ph}">']
     if marks_in:
         out.append("<!-- registration crosshair centres (in): "
                    + ", ".join(f"({a:.2f},{b:.2f})" for a, b in marks_in) + " -->")
-    for p in paths_in:
+    for c in comments:
+        out.append(f"<!-- {c} -->")
+    for n, p in enumerate(paths_in):
+        z = " Z" if closed is None or closed[n] else ""
         out.append('<path fill="none" stroke="red" stroke-width="0.01" d="M'
-                   + " L".join(f"{f(x)},{f(y)}" for x, y in p) + ' Z"/>')
+                   + " L".join(f"{f(x)},{f(y)}" for x, y in p) + z + '"/>')
     arm = L.MARK_ARM_IN
     for mx, my in marks_in:
         out.append(f'<path fill="none" stroke="blue" stroke-width="0.01" d="M{mx - arm:.3f},{my:.3f} '

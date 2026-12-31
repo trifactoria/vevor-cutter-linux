@@ -1,4 +1,5 @@
 import json
+import math
 import tempfile
 import unittest
 from pathlib import Path
@@ -13,6 +14,7 @@ from photos import cli
 from photos import job as J
 from photos import pdfimg
 from pnc import library, papers
+from stickers import perforate as PF
 from stickers import layout as L
 
 
@@ -182,6 +184,196 @@ class PhotoJobs(unittest.TestCase):
         self.assertEqual(listed[0]["paper_label"], "Glossy photo paper")
         self.assertIn("photo-glossy", papers.PAPERS)
         self.assertEqual(papers.PAPERS["photo-glossy"]["cut"], "through")
+
+
+def seg_len(pts):
+    return sum(math.dist(a, b) for a, b in zip(pts, pts[1:]))
+
+
+class Perforation(unittest.TestCase):
+    def test_square_gets_a_bridge_centred_on_each_side_and_cut_corners(self):
+        pts, spans = PF.rect_outline(0, 0, 1, 1)
+        br = PF.side_bridges(spans, 0.06, 0.5)
+        self.assertEqual(len(br), 4)
+        for a, b in br:                                   # centred on each side: sides are 1 long
+            self.assertAlmostEqual((a + b) / 2 % 1, 0.5, 9)
+            self.assertAlmostEqual(b - a, 0.06, 9)
+        pieces = PF.split_closed(pts, br)
+        self.assertEqual(len(pieces), 4)
+        corners = {(0, 0), (1, 0), (1, 1), (0, 1)}
+        self.assertEqual({tuple(round(v, 6) for v in q) for pc, _ in pieces for q in pc} & corners, corners)
+        for pc, closed in pieces:                          # every corner is inside a cut segment
+            self.assertFalse(closed)
+
+    def test_segments_not_longer_than_cut_and_bridges_exact(self):
+        p = J.Piece("x", 4, 6, 1, 1.5)
+        pieces = p.cut_paths(J.Tabs(0.06, 0.5))
+        total = sum(seg_len(pc) for pc, _ in pieces)
+        n_bridges = len(pieces)
+        self.assertAlmostEqual(total, 2 * (4 + 6) - 0.06 * n_bridges, 6)
+        straight_runs = [seg_len(pc) for pc, _ in pieces]
+        self.assertTrue(all(r <= 0.5 + 0.5 * 2 + 1e-6 for r in straight_runs))   # a corner segment bends round
+        self.assertEqual(n_bridges % 2, 0)
+        self.assertGreaterEqual(n_bridges, 4)
+
+    def test_straight_side_bridge_count_is_odd_and_symmetric(self):
+        _, spans = PF.rect_outline(0, 0, 4, 6)
+        br = PF.side_bridges(spans, 0.06, 0.5)
+        per_side = [[x for x in br if s0 <= (x[0] + x[1]) / 2 <= s1] for s0, s1 in spans]
+        for side, (s0, s1) in zip(per_side, spans):
+            self.assertEqual(len(side) % 2, 1)
+            mid = (s0 + s1) / 2
+            self.assertTrue(any(abs((a + b) / 2 - mid) < 1e-9 for a, b in side))
+            segs = [side[0][0] - s0] + [side[i + 1][0] - side[i][1] for i in range(len(side) - 1)] + [s1 - side[-1][1]]
+            self.assertLessEqual(max(segs[1:-1] or [0]), 0.5 + 1e-9)
+
+    def test_no_bridge_inside_corner_radius(self):
+        p = J.Piece("x", 4, 5, 1, 1.5, corner_radius_in=0.5)
+        x0, y0, x1, y1 = p.rect()
+        for bx, by in p.bridges(J.Tabs()):
+            on_v = abs(bx - x0) < 1e-6 or abs(bx - x1) < 1e-6
+            on_h = abs(by - y0) < 1e-6 or abs(by - y1) < 1e-6
+            self.assertTrue(on_v or on_h, (bx, by))
+            if on_v:
+                self.assertTrue(y0 + 0.5 - 1e-6 <= by <= y1 - 0.5 + 1e-6)
+            else:
+                self.assertTrue(x0 + 0.5 - 1e-6 <= bx <= x1 - 0.5 + 1e-6)
+        pcs = p.cut_paths(J.Tabs())
+        starts_or_ends = [q for pc, _ in pcs for q in (pc[0], pc[-1])]
+        self.assertEqual(len(starts_or_ends), 2 * len(pcs))
+
+    def test_no_tabs_is_the_old_closed_path(self):
+        p = J.Piece("x", 4, 5, 1, 1.5, corner_radius_in=0.25)
+        self.assertEqual(p.cut_paths(None), [(p.path(), True)])
+
+    def test_custom_gap_and_cut(self):
+        p = J.Piece("x", 4, 6, 1, 1.5)
+        few = p.cut_paths(J.Tabs(0.1, 2.0))
+        many = p.cut_paths(J.Tabs(0.1, 0.25))
+        self.assertLess(len(few), len(many))
+        self.assertAlmostEqual(sum(seg_len(pc) for pc, _ in few), 20 - 0.1 * len(few), 6)
+        with self.assertRaises(J.LayoutError):
+            J.Tabs(0, 0.5)
+
+
+class TabsAndCarrierJobs(unittest.TestCase):
+    setUp, tearDown, run_cli, layout = PhotoJobs.setUp, PhotoJobs.tearDown, PhotoJobs.run_cli, PhotoJobs.layout
+    _main = staticmethod(cli.main)
+
+    def jobj(self, folder):
+        return json.loads((folder / "job.json").read_text())
+
+    def test_tabs_cut_svg_open_paths_and_pnc_loads_it(self):
+        from pnc import svgjob, toolpath
+        png = make_image(self.t / "a.png", 400, 500)
+        folder = self.run_cli("--image", str(png), "--size", "4x5", "--tabs")
+        svg = (folder / "cut.svg").read_text()
+        paths = [l for l in svg.splitlines() if l.startswith("<path") and 'stroke="red"' in l]
+        self.assertTrue(paths and any(l.endswith('Z"/>') for l in paths))     # the closed test square
+        open_n = sum(1 for l in paths if not l.endswith('Z"/>'))
+        self.assertGreater(open_n, 10)
+        job = svgjob.load_svg(svg)
+        self.assertEqual(len(job.marks), 4)
+        _, out = toolpath.build(job.paths)
+        self.assertEqual(len(out), len(job.paths))
+        self.assertGreater(sum(not p.closed for p in job.paths), 10)
+        meta = self.jobj(folder)
+        self.assertEqual(meta["tabs"], {"gap_in": 0.06, "cut_in": 0.5})
+        sq = [p for p in meta["pieces"] if p["test_square"]]
+        self.assertEqual(sorted(p["tabs"] for p in sq), [False, True])        # closed and perforated test squares
+        self.assertTrue(any("perforation" in x for x in meta["steps"]))
+        self.assertTrue((folder / "preview.png").stat().st_size > 1000)
+
+    def test_tabs_off_is_byte_identical_to_before(self):
+        png = make_image(self.t / "a.png", 400, 500)
+        a = self.run_cli("--image", str(png), "--size", "4x5")
+        text = (a / "cut.svg").read_text()
+        b = self.run_cli("--image", str(png), "--size", "4x5", "--tabs", "--tabs-off", "--overwrite")
+        self.assertEqual((b / "cut.svg").read_text(), text)
+        self.assertNotIn("tabs", self.jobj(b))
+        self.assertEqual(text.count('stroke="red"'), 2)
+
+    def test_layout_tabs_dict_and_piece_override(self):
+        png = make_image(self.t / "a.png", 400, 500)
+        f = self.t / "layout.json"
+        f.write_text(json.dumps({"paper": "letter", "tabs": {"gap_in": 0.08, "cut_in": 1.0},
+                                 "pieces": [{"file": str(png), "w_in": 3, "h_in": 3.75, "x_in": 1, "y_in": 1.5},
+                                            {"file": str(png), "w_in": 3, "h_in": 3.75, "x_in": 4.5, "y_in": 1.5,
+                                             "tabs": False}]}))
+        folder = self.run_cli(str(f), "--tab-cut", "0.75")
+        meta = self.jobj(folder)
+        self.assertEqual(meta["tabs"], {"gap_in": 0.08, "cut_in": 0.75})
+        tabs = [p["tabs"] for p in meta["pieces"]]
+        self.assertEqual(tabs[:2], [True, False])
+
+    def test_carrier_job(self):
+        from pnc import svgjob
+        png = make_image(self.t / "a.png", 400, 500)
+        folder = self.run_cli("--image", str(png), "--size", "4x5", "--tabs", "--carrier", "11x14")
+        meta = self.jobj(folder)
+        self.assertEqual(meta["paper"], "photo-glossy-carrier")
+        self.assertEqual(meta["carrier"], {"w_in": 11.0, "h_in": 14.0, "x_in": 1.25, "y_in": 1.5})
+        self.assertTrue(any("all four edges" in s for s in meta["steps"]) or any("four edges" in s for s in meta["steps"]))
+        self.assertTrue(any("CARRIER" in s for s in meta["steps"]))
+        job = svgjob.load_svg((folder / "cut.svg").read_text())
+        self.assertAlmostEqual(job.width_mm, 11 * 25.4, 3)
+        self.assertAlmostEqual(job.height_mm, 14 * 25.4, 3)
+        # the crosshairs are the sheet's, shifted by the sheet's place on the carrier
+        mm = job.marks[0]
+        self.assertAlmostEqual(mm[0] / 25.4, L.MARKS_IN[0][0] + 1.25, 2)
+        self.assertAlmostEqual(mm[1] / 25.4, L.MARKS_IN[0][1] + 1.5, 2)
+        # every cut point is inside the sheet's margins, none on the carrier
+        for p in job.paths:
+            for x, y in p.points:
+                self.assertGreaterEqual(x / 25.4, 1.25 + L.MARGIN_IN - 1e-3)
+                self.assertLessEqual(x / 25.4, 1.25 + 8.5 - L.MARGIN_IN + 1e-3)
+                self.assertGreaterEqual(y / 25.4, 1.5 + L.MARGIN_IN - 1e-3)
+                self.assertLessEqual(y / 25.4, 1.5 + 11 - L.MARGIN_IN + 1e-3)
+        pdf = (folder / "print.pdf").read_bytes().decode("latin-1")
+        self.assertIn("/MediaBox [0 0 612.0000 792.0000]", pdf)           # the print stays the letter sheet
+        from PIL import Image as PI
+        self.assertEqual(PI.open(folder / "preview.png").size, (round(11 * 150), round(14 * 150)))
+
+    def test_carrier_offset_validation_and_grip_warning(self):
+        png = make_image(self.t / "a.png", 400, 500)
+        base = ["--jobs-dir", str(self.t / "j"), "--image", str(png), "--size", "4x5"]
+        self.assertEqual(cli.main(base + ["--carrier", "8x10"]), 1)                       # sheet does not fit
+        self.assertEqual(cli.main(base + ["--carrier", "11x14", "--carrier-offset", "3,0"]), 1)
+        self.assertEqual(cli.main(base + ["--carrier", "30x14"]), 1)                       # wider than the machine
+        self.assertEqual(cli.main(base + ["--carrier-offset", "1,1"]), 1)                  # offset without carrier
+        c = J.Carrier(9, 11.5)                                                              # fits, margins tight
+        self.assertTrue(c.warnings())
+        self.assertFalse(J.Carrier(11, 14).warnings())
+        c2 = J.Carrier(11, 14, 0.5, 2.0)
+        self.assertEqual((c2.x, c2.y), (0.5, 2.0))
+        self.assertTrue(c2.warnings())
+
+    def test_carrier_refuses_paths_off_the_sheet(self):
+        png = make_image(self.t / "a.png", 400, 500)
+        p = J.Piece(png, 4, 5, 1, 1.5)
+        J.load_pieces([p])
+        c = J.Carrier(11, 14)
+        self.assertEqual(J.check_carrier([p], None, c), [])
+        p.x = 5.0                                  # sticks out of the sheet's right margin
+        self.assertTrue(J.check_carrier([p], None, c))
+        with self.assertRaises(J.LayoutError):
+            J.write_job(self.t / "bad", "n", [p], carrier=c)
+
+    def test_layout_carrier_key(self):
+        png = make_image(self.t / "a.png", 400, 500)
+        f = self.t / "layout.json"
+        f.write_text(json.dumps({"paper": "letter", "carrier": {"w_in": 12, "h_in": 15, "x_in": 2, "y_in": 2},
+                                 "pieces": [{"file": str(png), "w_in": 4, "h_in": 5}]}))
+        meta = self.jobj(self.run_cli(str(f)))
+        self.assertEqual(meta["carrier"], {"w_in": 12.0, "h_in": 15.0, "x_in": 2.0, "y_in": 2.0})
+
+    def test_library_knows_the_carrier_paper(self):
+        png = make_image(self.t / "a.png", 400, 500)
+        folder = self.run_cli("--image", str(png), "--size", "4x5", "--carrier", "11x14")
+        ref = library.resolve(str(folder))
+        self.assertEqual(papers.paper_of(ref.meta), "photo-glossy-carrier")
+        self.assertEqual(papers.PAPERS["photo-glossy-carrier"]["cut"], "through")
+        self.assertTrue(papers.PAPERS["photo-glossy-carrier"]["print"])
 
 
 if __name__ == "__main__":

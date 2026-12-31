@@ -100,6 +100,31 @@ Already-cropped pictures placed on a letter sheet at their true size (PDF at 100
 
 Output: `~/Stickers/jobs/<date>-photos/`; open it in `vevor-pnc` like any job (the job list shows every folder, there is no per-maker picker).
 
+**Tabs (perforation).** A closed cut round a photo leaves the glossy sheet with almost no strength while the machine rolls it. `--tabs` cuts every photo as a perforation instead: cut segments with small uncut bridges, released by hand along the line afterwards.
+
+```bash
+./scripts/vevor-photos layout.json --tabs                       # bridges 0.06 in, cut segments up to 0.5 in
+./scripts/vevor-photos layout.json --tabs --tab-gap 0.08 --tab-cut 0.4
+./scripts/vevor-photos layout.json --tabs --tabs-off            # --tabs-off wins over "tabs" in the layout file
+```
+
+In the layout file: `"tabs": true` or `"tabs": {"gap_in": 0.06, "cut_in": 0.5}` (a piece may say `"tabs": false`). Every straight side gets an odd number of evenly spaced bridges, one centred on the side, the fewest that keep every cut segment at or under `--tab-cut`; there is **no bridge inside a corner radius** and the corners themselves are cut, so a piece snaps out cleanly. cut.svg holds the cut segments as open paths (the gaps are the bridges; the rest is unchanged, and without `--tabs` the file is byte-identical to before); preview.png also marks each bridge with a green ring. With tabs the **test square comes twice, closed and perforated** ("TEST SQUARE + TABS"), so you can test how well the perforation holds on the machine and how it snaps. The bridge length is 0.06 in (1.5 mm) by default, which is a guess: the blade offset and the paper decide whether it stays closed; find your own value with the perforated test square. The helpers (`stickers/perforate.py`: `rect_outline`, `side_bridges`, `split_closed`) take any closed outline, and `stickers.job.cut_svg(..., closed=[...])` writes open paths, so other job makers can use them.
+
+**Carrier mode.** To spare the sheet's edges, tape the printed sheet on a larger piece of poster board or cardstock that the rollers grip instead.
+
+```bash
+./scripts/vevor-photos layout.json --tabs --carrier 11x14                      # sheet centred on an 11 x 14 in carrier
+./scripts/vevor-photos layout.json --carrier 11x14 --carrier-offset 1.25,2     # the sheet's top-left corner, in inches
+```
+
+(`"carrier": {"w_in": 11, "h_in": 14, "x_in": 1.25, "y_in": 1.5}` in the layout file; the carrier is W wide across the page and H long down it, like the sheet.) The job's paper is "Glossy photo paper on a carrier": its material is the carrier, so cut.svg is carrier-sized and the crosshairs and cuts sit at the sheet's place on it; print.pdf stays the letter sheet at actual size. The registration marks stay on the printed sheet (the cutter finds the sheet through them, so a shifted sheet does not matter), the job steps say to tape the sheet flat on all four edges and to load the carrier with the panel origin at its top-left corner, and cut paths are only allowed inside the sheet (the same 0.35 in margins as without a carrier; anything outside is refused when the job is made).
+
+What pnc says about material size and grip, as found in the code: pnc takes the material size from the SVG (`cut.svg` width and height), there is no separate margin setting; the only limits are the cutter area in the config (`max_x_mm` 1000 down the page, `max_y_mm` 600 across, so a carrier up to about 23.6 x 39.4 in; larger is refused) and `min_x_mm`/`min_y_mm` (-50 mm). Grip margins are **not** measured: the sticker layout keeps the last crosshair 1 in from the sheet's bottom edge because the rollers lose the paper near the edge, so the job warns when the sheet is less than 1 in from any carrier edge (the 11 x 14 in default gives 1.25 in at the sides and 1.5 in at top and bottom). Load the carrier so both pinch rollers sit on it (they must not be on the photo paper), and expect the blade to score the carrier: use the lightest force that cuts the photo paper and test it first. Nothing about carrier mode has been cut on the machine yet.
+
+<img src="docs/img/photos-cut-closed.png" width="200" alt="cut.svg, closed cuts"> <img src="docs/img/photos-cut-tabs.png" width="200" alt="cut.svg with tabs and two test squares"> <img src="docs/img/photos-tabs-zoom.png" width="260" alt="the perforation, enlarged"> <img src="docs/img/photos-carrier.png" width="200" alt="preview of a sheet on an 11 x 14 in carrier"> <img src="docs/img/photos-carrier-cut.png" width="200" alt="cut.svg of a sheet on a carrier">
+
+Pictures: `scripts/photos-tabs-pictures.py OUT_DIR` (placeholder images). Left to right: closed cuts, tabs (the second test square is the perforated one), the perforation of a rounded photo enlarged, the carrier preview (bridges ringed in green) and its cut.svg.
+
 ### 3D paper letters (`vevor-crafts letters`)
 
 Big hollow letters from cardstock, in any font: a front face, a mirrored back, wall strips and ribs per letter, with glue tabs (flaps on straight runs, V-cut teeth on curves) and optional flat bottoms so a letter stands up. The word can carry a printed pattern (`--pattern IMAGE`) with duplex guides on the back, and every letter gets assembly pages with a map and step pictures. The paper is **cardstock** (80 lb for the faces, 100 lb cover for walls and ribs), so these cut all the way through.
