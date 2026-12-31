@@ -119,6 +119,8 @@ optical eye, no contour-cut support) from Linux.
   `mark_status`, `/api/skip-mark`): points 1 and 4 required, 2 and 3 predicted/set/skipped; tests
   `tests/test_photos_plan.py`, `tests/test_pnc_corners.py`, pictures `scripts/photos-fit-pictures.py`,
   `scripts/pnc-corners-screenshots.py`.
+  A photos job folder is a normal pnc job (library card, preview, Corners registration, print, cut, also
+  with `--tabs` and `--carrier`): tests `tests/test_photos_pnc.py` (over HTTP, simulated cutter, dry-run print).
 - `crafts/`: `vevor-crafts`, paper crafts as print-and-cut jobs (see
   `crafts/README.md`). Images and texts come from the user's own config
   directory, never from the repo.
