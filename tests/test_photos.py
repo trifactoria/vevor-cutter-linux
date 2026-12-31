@@ -260,6 +260,35 @@ class Perforation(unittest.TestCase):
         p = J.Piece("x", 4, 5, 1, 1.5, corner_radius_in=0.25)
         self.assertEqual(p.cut_paths(None), [(p.path(), True)])
 
+    def test_default_is_a_handful_of_bridges_per_side(self):
+        for w, h, per in ((4, 6.125, (2, 3)), (1, 1, (1, 1)), (1.5, 4, (2, 2)), (3, 5, (2, 3))):
+            p = J.Piece("x", w, h, 1, 1.5)
+            self.assertEqual(len(p.bridges(J.Tabs())), 2 * sum(per), (w, h))
+            self.assertEqual(len(p.cut_paths(J.Tabs())), 2 * sum(per))
+        self.assertEqual([PF.bridge_count(x) for x in (1.49, 1.5, 4, 4.01)], [1, 2, 2, 3])
+
+    def test_bridges_even_and_clear_of_corners(self):
+        _, spans = PF.rect_outline(0, 0, 4, 6.125)
+        br = PF.side_bridges(spans, 0.06)
+        for (s0, s1) in spans:
+            side = [(a + b) / 2 - s0 for a, b in br if s0 <= (a + b) / 2 <= s1]
+            n = len(side)
+            for k, c in enumerate(side):
+                self.assertAlmostEqual(c, (s1 - s0) * (k + 1) / (n + 1), 9)
+                self.assertGreaterEqual(c - 0.03, 0.25 - 1e-9)
+                self.assertGreaterEqual((s1 - s0) - c - 0.03, 0.25 - 1e-9)
+
+    def test_bridges_override_and_rounded_corner(self):
+        p = J.Piece("x", 4, 6, 1, 1.5, corner_radius_in=0.5)
+        self.assertEqual(len(p.bridges(J.Tabs(bridges=1))), 4)
+        self.assertEqual(len(p.bridges(J.Tabs(bridges=4))), 16)
+        with self.assertRaises(J.LayoutError):
+            J.Tabs(bridges=0)
+
+    def test_cut_flag_is_the_old_model(self):
+        p = J.Piece("x", 4, 6, 1, 1.5)
+        self.assertGreater(len(p.bridges(J.Tabs(0.06, 0.5))), 20)
+
     def test_custom_gap_and_cut(self):
         p = J.Piece("x", 4, 6, 1, 1.5)
         few = p.cut_paths(J.Tabs(0.1, 2.0))
@@ -285,14 +314,14 @@ class TabsAndCarrierJobs(unittest.TestCase):
         paths = [l for l in svg.splitlines() if l.startswith("<path") and 'stroke="red"' in l]
         self.assertTrue(paths and any(l.endswith('Z"/>') for l in paths))     # the closed test square
         open_n = sum(1 for l in paths if not l.endswith('Z"/>'))
-        self.assertGreater(open_n, 10)
+        self.assertGreater(open_n, 8)
         job = svgjob.load_svg(svg)
         self.assertEqual(len(job.marks), 4)
         _, out = toolpath.build(job.paths)
         self.assertEqual(len(out), len(job.paths))
-        self.assertGreater(sum(not p.closed for p in job.paths), 10)
+        self.assertGreater(sum(not p.closed for p in job.paths), 8)
         meta = self.jobj(folder)
-        self.assertEqual(meta["tabs"], {"gap_in": 0.06, "cut_in": 0.5})
+        self.assertEqual(meta["tabs"], {"gap_in": 0.06})
         sq = [p for p in meta["pieces"] if p["test_square"]]
         self.assertEqual(sorted(p["tabs"] for p in sq), [False, True])        # closed and perforated test squares
         self.assertTrue(any("perforation" in x for x in meta["steps"]))
@@ -310,13 +339,13 @@ class TabsAndCarrierJobs(unittest.TestCase):
     def test_layout_tabs_dict_and_piece_override(self):
         png = make_image(self.t / "a.png", 400, 500)
         f = self.t / "layout.json"
-        f.write_text(json.dumps({"paper": "letter", "tabs": {"gap_in": 0.08, "cut_in": 1.0},
+        f.write_text(json.dumps({"paper": "letter", "tabs": {"gap_in": 0.08, "bridges": 2},
                                  "pieces": [{"file": str(png), "w_in": 3, "h_in": 3.75, "x_in": 1, "y_in": 1.5},
                                             {"file": str(png), "w_in": 3, "h_in": 3.75, "x_in": 4.5, "y_in": 1.5,
                                              "tabs": False}]}))
         folder = self.run_cli(str(f), "--tab-cut", "0.75")
         meta = self.jobj(folder)
-        self.assertEqual(meta["tabs"], {"gap_in": 0.08, "cut_in": 0.75})
+        self.assertEqual(meta["tabs"], {"gap_in": 0.08, "cut_in": 0.75, "bridges": 2})
         tabs = [p["tabs"] for p in meta["pieces"]]
         self.assertEqual(tabs[:2], [True, False])
 

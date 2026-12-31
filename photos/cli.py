@@ -2,7 +2,7 @@
 
   vevor-photos LAYOUT.json [--bleed 0.03]
   vevor-photos --image FILE --size 4x6.125 [--copies N] [--radius IN] [--bleed IN]
-  ... [--tabs [--tab-gap IN] [--tab-cut IN]] [--carrier 11x14 [--carrier-offset X,Y]]
+  ... [--tabs [--tab-gap IN] [--bridges-per-side N] [--tab-cut IN]] [--carrier 11x14 [--carrier-offset X,Y]]
   ... [--registration corners|crosshairs] [--margin IN] [--gap IN] [--keep-order] [--sheet WxH]
   vevor-photos --plan LAYOUT.json [same options]      # JSON only, no files: what fits, what is left
 
@@ -13,8 +13,10 @@ top and bottom 0.85 in stay clear).  Positions left out are chosen by the MaxRec
 orderings; --keep-order packs in the order given).  --plan prints the placements, what did not fit, the free
 rectangles that are left and the standard frames that could still be added there.
 
---tabs cuts every photo as a perforation: segments (--tab-cut, default 0.5 in) with small uncut bridges
-(--tab-gap, default 0.06 in), one centred on each straight side, none inside a corner radius, corners cut.
+--tabs cuts every photo as a perforation: a handful of small uncut bridges (--tab-gap, default 0.06 in) per
+straight side: 1 under 1.5 in, 2 up to 4 in, 3 over 4 in (--bridges-per-side N for a fixed number), evenly spaced,
+none inside a corner radius or within 0.25 in of a corner, corners cut.  --tab-cut IN (optional, the old model)
+adds bridges until no cut segment is longer than IN.
 The 1 x 1 in test square then comes twice: closed and perforated.  --tabs-off overrides "tabs" in the layout.
 --carrier WxH: the printed sheet is taped on a W x H in carrier (poster board) that the rollers grip; the job's
 material is the carrier, the sheet is centred on it (--carrier-offset X,Y = the sheet's top-left corner).
@@ -23,7 +25,7 @@ LAYOUT.json: {"paper": "letter", "pieces": [{"file": "crop.png", "w_in": 4, "h_i
   "x_in": 0.5, "y_in": 0.9, "corner_radius_in": 0}, ...]}; x_in / y_in are optional (the packer).
   Optional: "registration": "corners"|"crosshairs", "margin_in": 0.15, "gap_in": 0.15, "keep_order": false,
   "sheet": [8.5, 11], pieces may say "rotate": false (never turned), "rotated": true (placed turned), "copies": N.
-  Optional: "tabs": true | {"gap_in": 0.06, "cut_in": 0.5} (a piece may say "tabs": false),
+  Optional: "tabs": true | {"gap_in": 0.06, "bridges": 2, "cut_in": optional} (a piece may say "tabs": false),
   "carrier": {"w_in": 11, "h_in": 14, "x_in": 1.25, "y_in": 1.5}.
 """
 import argparse
@@ -49,7 +51,8 @@ def main(argv=None):
     ap.add_argument("--tabs", action="store_true", help="cut the photos as a perforation (bridges), not a closed line")
     ap.add_argument("--tabs-off", action="store_true", help="closed cuts, whatever the layout file says")
     ap.add_argument("--tab-gap", type=float, help=f"bridge length in inches (default {J.PF.DEFAULT_GAP_IN})")
-    ap.add_argument("--tab-cut", type=float, help=f"longest cut segment in inches (default {J.PF.DEFAULT_CUT_IN})")
+    ap.add_argument("--tab-cut", type=float, help="longest cut segment in inches (optional: old model, default: bridges by side length)")
+    ap.add_argument("--bridges-per-side", type=int, help="bridges on every straight side (default: 1 / 2 / 3 by side length)")
     ap.add_argument("--carrier", metavar="WxH", help="the sheet is taped on a carrier of W x H inches")
     ap.add_argument("--carrier-offset", metavar="X,Y",
                     help="the sheet's top-left corner on the carrier, inches (default: centred)")
@@ -97,10 +100,11 @@ def main(argv=None):
         tabs = None
         if not a.tabs_off:
             tabs = J.parse_tabs(data.get("tabs"))
-            if a.tabs or a.tab_gap is not None or a.tab_cut is not None:
+            if a.tabs or a.tab_gap is not None or a.tab_cut is not None or a.bridges_per_side is not None:
                 base = tabs or J.Tabs()
                 tabs = J.Tabs(a.tab_gap if a.tab_gap is not None else base.gap,
-                              a.tab_cut if a.tab_cut is not None else base.cut)
+                              a.tab_cut if a.tab_cut is not None else base.cut,
+                              a.bridges_per_side if a.bridges_per_side is not None else base.bridges)
         carrier = J.parse_carrier(data.get("carrier"), setup.sheet)
         if a.carrier:
             try:

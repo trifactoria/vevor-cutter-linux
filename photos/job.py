@@ -73,16 +73,31 @@ class LayoutError(Exception):
 
 
 class Tabs:
-    """Perforation: bridge (uncut) and the longest cut segment, inches."""
-    def __init__(self, gap_in=PF.DEFAULT_GAP_IN, cut_in=PF.DEFAULT_CUT_IN):
-        self.gap, self.cut = float(gap_in), float(cut_in)
+    """Perforation: bridge width (uncut, inches) and how many bridges a side gets.
+
+    Default: a handful by side length (under 1.5 in 1, 1.5 to 4 in 2, over 4 in 3), `bridges` = a fixed number per
+    side.  `cut_in` (optional, the old model): the longest cut segment; bridges are added until none is longer."""
+    def __init__(self, gap_in=PF.DEFAULT_GAP_IN, cut_in=PF.DEFAULT_CUT_IN, bridges=None):
+        self.gap = float(gap_in)
+        self.cut = None if cut_in is None else float(cut_in)
+        self.bridges = None if bridges is None else int(bridges)
         if not 0.01 <= self.gap <= 0.25:
             raise LayoutError("tab gap (bridge) must be between 0.01 and 0.25 in")
-        if not 0.15 <= self.cut <= 4:
+        if self.cut is not None and not 0.15 <= self.cut <= 4:
             raise LayoutError("tab cut segment must be between 0.15 and 4 in")
+        if self.bridges is not None and not 1 <= self.bridges <= 8:
+            raise LayoutError("bridges per side must be between 1 and 8")
 
     def as_dict(self):
-        return {"gap_in": self.gap, "cut_in": self.cut}
+        d = {"gap_in": self.gap}
+        if self.cut is not None:
+            d["cut_in"] = self.cut
+        if self.bridges is not None:
+            d["bridges"] = self.bridges
+        return d
+
+    def side(self, spans, corner=0.0):
+        return PF.side_bridges(spans, self.gap, self.cut, self.bridges, corner)
 
 
 class Sheet:
@@ -247,12 +262,12 @@ class Piece:
 
     def cut_paths(self, tabs=None, steps=12):
         """[(points, closed)] as cut: the closed outline, or with tabs the cut segments of the perforation
-        (a bridge centred on each straight side, none inside the corner radius, corners cut)."""
+        (a few bridges per straight side, none inside the corner radius or near a corner, corners cut)."""
         use = self._use(tabs)
         pts, spans = PF.rect_outline(*self.rect(), self.r, steps)
         if not use:
             return [(pts, True)]
-        return PF.split_closed(pts, PF.side_bridges(spans, use.gap, use.cut))
+        return PF.split_closed(pts, use.side(spans, self.r))
 
     def bridges(self, tabs=None, steps=12):
         """Bridge centres (x, y) in inches, for the preview."""
@@ -261,7 +276,7 @@ class Piece:
             return []
         pts, spans = PF.rect_outline(*self.rect(), self.r, steps)
         cum = PF.cumulative(pts)
-        return [PF._point_at(pts, cum, (a + b) / 2) for a, b in PF.side_bridges(spans, use.gap, use.cut)]
+        return [PF._point_at(pts, cum, (a + b) / 2) for a, b in use.side(spans, self.r)]
 
 
 def parse_layout(data, base=None, need_files=True):
@@ -286,14 +301,14 @@ def parse_layout(data, base=None, need_files=True):
 
 
 def parse_tabs(v):
-    """layout "tabs": absent/false/null = off, true = defaults, {"gap_in": .., "cut_in": ..} = those."""
+    """layout "tabs": absent/false/null = off, true = defaults, {"gap_in": .., "bridges": .., "cut_in": ..} = those."""
     if not v:
         return None
     if v is True:
         return Tabs()
     if isinstance(v, dict):
-        return Tabs(v.get("gap_in", PF.DEFAULT_GAP_IN), v.get("cut_in", PF.DEFAULT_CUT_IN))
-    raise LayoutError('"tabs" must be true, false or {"gap_in": 0.06, "cut_in": 0.5}')
+        return Tabs(v.get("gap_in", PF.DEFAULT_GAP_IN), v.get("cut_in"), v.get("bridges"))
+    raise LayoutError('"tabs" must be true, false or {"gap_in": 0.06, "bridges": 2}')
 
 
 def parse_carrier(v, sheet=None):
@@ -658,7 +673,10 @@ def write_job(folder, name, pieces, bleed=0.0, notes="", created=None, warnings=
     paths, closed, _ = cut_geometry(pieces, tabs, carrier)
     note = []
     if tabs:
-        note.append(f"tabs: bridges of {tabs.gap:g} in, cut segments up to {tabs.cut:g} in; open paths are the cut segments")
+        note.append(f"tabs: bridges of {tabs.gap:g} in, "
+                    + (f"cut segments up to {tabs.cut:g} in" if tabs.cut is not None else
+                       f"{tabs.bridges} per side" if tabs.bridges else "1 to 3 per side by side length")
+                    + "; open paths are the cut segments")
     if carrier:
         note.append(f"material: the {carrier.w:g} x {carrier.h:g} in carrier; the sheet's top-left corner is at "
                     f"({carrier.x:g}, {carrier.y:g}) in; paths and crosshairs are in carrier coordinates")
