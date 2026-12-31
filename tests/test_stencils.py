@@ -114,6 +114,21 @@ class SplitTest(unittest.TestCase):
         self.assertEqual(len(SP.split_designs(g, merge_px=2)), 3)
         self.assertEqual(len(SP.split_designs(g, merge_px=8)), 2)
 
+    def test_tight_sheet_default_merge_and_range(self):
+        # 28 designs (7 x 4) only 10 px apart (the merge grows each side): merge 2, 3 and 4 all find 28
+        im = Image.new("L", (1400, 800), 255)
+        d = ImageDraw.Draw(im)
+        for r in range(4):
+            for c in range(7):
+                x, y = 20 + c * 199, 20 + r * 199
+                d.rectangle([x, y, x + 189, y + 189], fill=0)
+                d.rectangle([x + 60, y + 60, x + 129, y + 129], fill=255)
+        g = np.asarray(im)
+        for m in (None, 2, 3, 4):
+            self.assertEqual(len(SP.split_designs(g, merge_px=m)), 28, m)
+        self.assertEqual(SP.DEFAULT_MERGE_PX, 3)
+        self.assertLess(len(SP.split_designs(g, merge_px=8)), 28)
+
     def test_contact_sheet_marks_every_design(self):
         c = SP.contact_sheet(self.gray, self.designs)
         self.assertEqual(c.size, SHEET.size)
@@ -287,6 +302,28 @@ class JobTest(unittest.TestCase):
         self.assertIn("8 designs", o)
         self.assertEqual(len(re.findall(r"^\s+\d+\s+\d+ x \d+ px", o, re.M)), 8)
         self.assertFalse(self.jobs.exists())
+
+    def test_list_default_dir_is_not_cwd(self):
+        out = Path(self.tmp.name) / "lists"
+        rc, o, e = run_cli(str(self.png), "--list", "--out", str(out))
+        self.assertEqual(rc, 0, e)
+        self.assertTrue((out / f"{self.png.stem}-designs.png").exists())
+
+    def test_list_json_only_json_on_stdout(self):
+        out = Path(self.tmp.name) / "lists2"
+        rc, o, e = run_cli(str(self.png), "--list", "--json", "--out", str(out))
+        self.assertEqual(rc, 0, e)
+        j = json.loads(o)
+        self.assertEqual(len(j["designs"]), 8)
+        self.assertEqual(set(j["designs"][0]), {"number", "w_px", "h_px", "aspect", "bbox"})
+        self.assertTrue(Path(j["contact_sheet"]).exists())
+
+    def test_job_json(self):
+        rc, o, e = self.cli(str(self.png), "--pick", "2", "--slug", "js", "--json")
+        self.assertEqual(rc, 0, e)
+        j = json.loads(o)
+        self.assertEqual(j["job"], self.folder("js").name)
+        self.assertIsInstance(j["warnings"], list)
 
     def test_pick_writes_a_job(self):
         rc, o, e = self.cli(str(self.png), "--pick", "2,3,6", "--slug", "pick", "--width-in", "3")

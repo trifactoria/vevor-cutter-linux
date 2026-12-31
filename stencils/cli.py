@@ -1,6 +1,6 @@
 """vevor-stencils: a sheet of black designs to paint stencils on stencil film, with small ties.
 
-  vevor-stencils SHEET.png --list [--contact FILE]       # number the designs, write a contact sheet, nothing else
+  vevor-stencils SHEET.png --list [--out DIR] [--json]     # number the designs, write a contact sheet, nothing else
   vevor-stencils SHEET.png --pick 3,7,12 [--width-in 4] [--tie-mm 1.0]
   vevor-stencils SHEET.png --all
   vevor-stencils --tie-test [--sheet 8.5x11]             # one shape with ties of 0.4 0.6 0.8 1.0 1.5 2.0 mm
@@ -38,12 +38,27 @@ def _jobs_folder(a, slug):
     return J.SJ.jobs_dir(a.jobs_dir) / f"{a.date or datetime.date.today().isoformat()}-{slug}"
 
 
+DEFAULT_LIST_DIR = Path("~/Stickers/stencil-lists").expanduser()
+
+
+def _done(a, folder, warns):
+    if a.json:
+        print(json.dumps({"job": Path(folder).name, "folder": str(folder), "warnings": warns}))
+        return 0
+    for w in warns:
+        print(f"warning: {w}", file=sys.stderr)
+    print(folder)
+    return 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="vevor-stencils", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("image", nargs="?", help="a picture of black designs on white")
     ap.add_argument("--list", action="store_true", help="number the designs, write a contact sheet PNG and stop")
-    ap.add_argument("--contact", metavar="FILE", help="--list: where to write the contact sheet (default ./STEM-designs.png)")
+    ap.add_argument("--contact", metavar="FILE", help="--list: exact file for the contact sheet (default OUT/STEM-designs.png)")
+    ap.add_argument("--out", metavar="DIR", help="--list: folder for the contact sheet (default ~/Stickers/stencil-lists/, created)")
+    ap.add_argument("--json", action="store_true", help="print one JSON object on stdout and nothing else (for front ends)")
     ap.add_argument("--pick", metavar="N,N-N", help="design numbers to cut, e.g. 3,7,12 or 2-5")
     ap.add_argument("--all", action="store_true", help="cut every design")
     ap.add_argument("--invert", action="store_true", help="white is cut out and black stays (default: black is cut out)")
@@ -58,7 +73,7 @@ def main(argv=None):
     ap.add_argument("--gap", type=float, help=f"clear space between designs, inches (default {J.DEFAULT_GAP_IN})")
     ap.add_argument("--no-rotate", action="store_true", help="never turn a design 90 degrees to pack it")
     ap.add_argument("--keep-order", action="store_true", help="pack in the order of the numbers")
-    ap.add_argument("--merge", type=int, metavar="PX", help="shapes closer than this many source pixels are one design (default: 0.8%% of the sheet)")
+    ap.add_argument("--merge", type=int, metavar="PX", help=f"shapes closer than this many source pixels are one design (default {SP.DEFAULT_MERGE_PX})")
     ap.add_argument("--min-size", type=float, default=SP.SPECK_FRAC, metavar="FRAC",
                     help=f"clusters smaller than this fraction of the sheet's longer side are specks (default {SP.SPECK_FRAC})")
     ap.add_argument("--name", help="job name")
@@ -89,10 +104,7 @@ def main(argv=None):
                      "survives is the one to use with --tie-mm.")
             J.write_job(folder, name, pieces, setup, 0.0, warns, kind="stencil-tie-test", notes=notes,
                         extra={"tie_mm": None, "tie_widths_mm": list(J.TIE_TEST_MM)})
-            for w in warns:
-                print(f"warning: {w}", file=sys.stderr)
-            print(folder)
-            return 0
+            return _done(a, folder, warns)
         if not a.image:
             ap.error("give a picture (or --tie-test)")
         src = Path(a.image)
@@ -107,8 +119,18 @@ def main(argv=None):
         if not designs:
             raise J.LayoutError("no designs found (nothing dark enough, or all of it smaller than --min-size)")
         if a.list or not (a.pick or a.all):
-            out = Path(a.contact) if a.contact else Path.cwd() / f"{src.stem}-designs.png"
+            if a.contact:
+                out = Path(a.contact)
+            else:
+                out = Path(a.out).expanduser() if a.out else DEFAULT_LIST_DIR
+                out = out / f"{src.stem}-designs.png"
+            out.parent.mkdir(parents=True, exist_ok=True)
             SP.contact_sheet(gray, designs).save(out)
+            if a.json:
+                print(json.dumps({"designs": [{"number": d.number, "w_px": d.w, "h_px": d.h,
+                                               "aspect": round(d.w / d.h, 4), "bbox": list(d.box)} for d in designs],
+                                  "contact_sheet": str(out.resolve()), "warnings": warns}))
+                return 0
             print(f"{len(designs)} designs; contact sheet: {out}")
             for d in designs:
                 print(f"  {d.number:3d}  {d.w} x {d.h} px  (aspect {d.w / d.h:.2f})")
@@ -132,8 +154,7 @@ def main(argv=None):
                     source={"picked": nums, "designs_on_sheet": len(designs), "file": src.name})
     except (J.LayoutError, OSError, json.JSONDecodeError) as e:
         print(f"vevor-stencils: {e}", file=sys.stderr)
+        if a.json:
+            print(json.dumps({"error": str(e)}))
         return 1
-    for w in warns:
-        print(f"warning: {w}", file=sys.stderr)
-    print(folder)
-    return 0
+    return _done(a, folder, warns)
