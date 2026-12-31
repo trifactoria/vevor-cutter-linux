@@ -49,6 +49,15 @@ PAPERS = {
                 "face up, top edge first. Cut the 1 in test square first and check it before the photos.",
         "cut": "through", "depth": THROUGH, "seam": False, "print": True,
     },
+    "photo-glossy-carrier": {
+        "label": "Glossy photo paper on a carrier",
+        "detail": "Letter glossy photo paper taped flat on a larger poster board / cardstock carrier "
+                  "(the job's material is the carrier)",
+        "load": "Print first (photo quality, actual size), let the ink dry, tape the printed sheet face up "
+                "on the carrier on all four edges, then load the CARRIER face up, top edge first, so the "
+                "rollers grip the carrier. The panel origin is the carrier's top-left corner.",
+        "cut": "through", "depth": THROUGH, "seam": False, "print": True,
+    },
     "vinyl": {
         "label": "Vinyl",
         "detail": "Adhesive or heat-transfer vinyl (no printing, no marks)",

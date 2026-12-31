@@ -106,7 +106,12 @@ optical eye, no contour-cut support) from Linux.
 - `photos/`: `vevor-photos LAYOUT.json | --image F --size WxH [--bleed IN]`: cropped pictures at true size (print.pdf written by
   `photos/pdfimg.py`, JPEG embedded as-is) + rectangle/rounded cut lines + a 1 x 1 in test square, the sticker crosshairs
   (`stickers.layout`), paper `photo-glossy` (pnc/papers.py, not cut-tested). Tests `tests/test_photos.py`, pictures
-  `scripts/photos-pictures.py`.
+  `scripts/photos-pictures.py`. `--tabs` / `"tabs"` (`--tab-gap` 0.06 in, `--tab-cut` 0.5 in, `--tabs-off`): photos cut as a
+  perforation (`stickers/perforate.py`, `Piece.cut_paths`, open paths in cut.svg via `stickers.job.cut_svg(closed=)`; a bridge
+  centred on each straight side, none inside the corner radius; the test square comes closed + perforated). `--carrier WxH
+  [--carrier-offset X,Y]` / `"carrier"`: sheet taped on a carrier, cut.svg and marks in carrier coordinates, paper
+  `photo-glossy-carrier`, cuts only inside the sheet, grip warning under 1 in (not measured). Pictures
+  `scripts/photos-tabs-pictures.py`.
 - `crafts/`: `vevor-crafts`, paper crafts as print-and-cut jobs (see
   `crafts/README.md`). Images and texts come from the user's own config
   directory, never from the repo.

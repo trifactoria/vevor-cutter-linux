@@ -17,6 +17,8 @@ from PIL import Image, ImageDraw, ImageOps
 
 from stickers import job as SJ
 from stickers import layout as L
+from stickers import perforate as PF
+from pnc import config as pnc_config
 from . import pdfimg
 
 DPI = L.DPI
@@ -38,8 +40,73 @@ STEPS = [
 ]
 
 
+CARRIER_STEPS = [
+    "Print print.pdf on glossy photo paper at actual size (100 %, no fit to page), photo quality; let the ink dry.",
+    "Tape the printed sheet face up flat on the {cw:g} x {ch:g} in carrier (poster board or cardstock): its left edge "
+    "{x:g} in and its top edge {y:g} in from the carrier's left and top edges. Use low-tack tape on all four edges, "
+    "pressed flat without bubbles or ripples, tape only the outer 0.3 in of the sheet (the cut lines and the "
+    "crosshairs are further in).",
+    "Load the CARRIER face up, top edge first, so the rollers grip the carrier and never the photo paper. "
+    "Set the panel origin at the carrier's top-left corner.",
+    "Register the 4 crosshairs on the printed sheet (Quick is fine once the machine is calibrated).",
+    "Set blade depth and force on the machine for photo paper, then cut the 1 x 1 in test squares first (not printed, "
+    "in the margin) and check them: the blade also scores the carrier, so use the lightest force that cuts through.",
+    "Cut the photos.",
+]
+TABS_STEP = ("The photos are cut as a perforation (short uncut bridges): release each one by hand along the "
+             "perforation after the sheet is off the machine; the bridges keep the sheet strong while it rolls.")
+
+# Rollers and the carrier.  Not measured: the SK720T's pinch rollers grip the loaded material near its edges, and the
+# crosshair layout already keeps the last mark 1 in from the bottom because the rollers lose the paper there.  So the
+# sheet is kept at least this far from every carrier edge (a warning, not a refusal).
+GRIP_MIN_IN = 1.0
+
+
 class LayoutError(Exception):
     pass
+
+
+class Tabs:
+    """Perforation: bridge (uncut) and the longest cut segment, inches."""
+    def __init__(self, gap_in=PF.DEFAULT_GAP_IN, cut_in=PF.DEFAULT_CUT_IN):
+        self.gap, self.cut = float(gap_in), float(cut_in)
+        if not 0.01 <= self.gap <= 0.25:
+            raise LayoutError("tab gap (bridge) must be between 0.01 and 0.25 in")
+        if not 0.15 <= self.cut <= 4:
+            raise LayoutError("tab cut segment must be between 0.15 and 4 in")
+
+    def as_dict(self):
+        return {"gap_in": self.gap, "cut_in": self.cut}
+
+
+class Carrier:
+    """The sheet taped on a larger carrier of w x h in.  x, y = the sheet's top-left corner on the carrier
+    (default: centred).  The job's material, cut.svg and marks are in carrier coordinates."""
+    def __init__(self, w_in, h_in, x_in=None, y_in=None):
+        self.w, self.h = float(w_in), float(h_in)
+        self.x = (self.w - L.PAGE_W_IN) / 2 if x_in is None else float(x_in)
+        self.y = (self.h - L.PAGE_H_IN) / 2 if y_in is None else float(y_in)
+        cfg = pnc_config.DEFAULTS
+        max_w, max_h = cfg["max_y_mm"] / 25.4, cfg["max_x_mm"] / 25.4      # machine Y runs across the page
+        if self.x < -1e-9 or self.y < -1e-9 or self.x + L.PAGE_W_IN > self.w + 1e-9 or self.y + L.PAGE_H_IN > self.h + 1e-9:
+            raise LayoutError(f"the {L.PAGE_W_IN:g} x {L.PAGE_H_IN:g} in sheet at ({self.x:g}, {self.y:g}) does not fit "
+                              f"on the {self.w:g} x {self.h:g} in carrier")
+        if self.w > max_w + 1e-9 or self.h > max_h + 1e-9:
+            raise LayoutError(f"the carrier is {self.w:g} x {self.h:g} in but the cutter's area is {max_w:.1f} x {max_h:.1f} in "
+                              "(max_y_mm / max_x_mm in the config)")
+
+    def warnings(self):
+        out = []
+        gaps = {"left": self.x, "top": self.y, "right": self.w - self.x - L.PAGE_W_IN,
+                "bottom": self.h - self.y - L.PAGE_H_IN}
+        near = [f"{k} {v:.2f} in" for k, v in gaps.items() if v < GRIP_MIN_IN - 1e-9]
+        if near:
+            out.append(f"the sheet is closer than {GRIP_MIN_IN:g} in to the carrier edge ({', '.join(near)}): the rollers "
+                       "may touch the photo paper or lose the carrier; give the carrier more margin all round")
+        return out
+
+    def as_dict(self):
+        return {"w_in": self.w, "h_in": self.h, "x_in": round(self.x, 4), "y_in": round(self.y, 4)}
 
 
 def slugify(name):
@@ -47,12 +114,13 @@ def slugify(name):
 
 
 class Piece:
-    def __init__(self, file, w_in, h_in, x_in=None, y_in=None, corner_radius_in=0.0):
+    def __init__(self, file, w_in, h_in, x_in=None, y_in=None, corner_radius_in=0.0, tabs=None):
         self.file, self.w, self.h = str(file), float(w_in), float(h_in)
         self.x = None if x_in is None else float(x_in)
         self.y = None if y_in is None else float(y_in)
         self.r = float(corner_radius_in or 0.0)
         self.test = False
+        self.tabs = tabs          # per piece: None = the job's setting, True / False = on / off
         self.loaded = None
         if not (self.w > 0 and self.h > 0):
             raise LayoutError(f"{file}: w_in and h_in must be positive")
@@ -64,16 +132,30 @@ class Piece:
 
     def path(self, steps=12):
         """The cut line as a closed polyline in inches."""
-        x0, y0, x1, y1 = self.rect()
-        r = self.r
-        if r <= 1e-9:
-            return [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
-        out = []
-        for cx, cy, a0 in ((x1 - r, y0 + r, -90), (x1 - r, y1 - r, 0), (x0 + r, y1 - r, 90), (x0 + r, y0 + r, 180)):
-            for i in range(steps + 1):
-                a = math.radians(a0 + 90 * i / steps)
-                out.append((cx + r * math.cos(a), cy + r * math.sin(a)))
-        return out
+        return PF.rect_outline(*self.rect(), self.r, steps)[0]
+
+    def _use(self, tabs):
+        if self.tabs is None:
+            return tabs
+        return (tabs or Tabs()) if self.tabs else None
+
+    def cut_paths(self, tabs=None, steps=12):
+        """[(points, closed)] as cut: the closed outline, or with tabs the cut segments of the perforation
+        (a bridge centred on each straight side, none inside the corner radius, corners cut)."""
+        use = self._use(tabs)
+        pts, spans = PF.rect_outline(*self.rect(), self.r, steps)
+        if not use:
+            return [(pts, True)]
+        return PF.split_closed(pts, PF.side_bridges(spans, use.gap, use.cut))
+
+    def bridges(self, tabs=None, steps=12):
+        """Bridge centres (x, y) in inches, for the preview."""
+        use = self._use(tabs)
+        if not use:
+            return []
+        pts, spans = PF.rect_outline(*self.rect(), self.r, steps)
+        cum = PF.cumulative(pts)
+        return [PF._point_at(pts, cum, (a + b) / 2) for a, b in PF.side_bridges(spans, use.gap, use.cut)]
 
 
 def parse_layout(data, base=None):
@@ -90,8 +172,29 @@ def parse_layout(data, base=None):
         f = Path(d["file"]).expanduser()
         if base and not f.is_absolute():
             f = Path(base) / f
-        pieces.append(Piece(f, d["w_in"], d["h_in"], d.get("x_in"), d.get("y_in"), d.get("corner_radius_in", 0.0)))
+        pieces.append(Piece(f, d["w_in"], d["h_in"], d.get("x_in"), d.get("y_in"), d.get("corner_radius_in", 0.0),
+                            tabs=d.get("tabs")))
     return "letter", pieces
+
+
+def parse_tabs(v):
+    """layout "tabs": absent/false/null = off, true = defaults, {"gap_in": .., "cut_in": ..} = those."""
+    if not v:
+        return None
+    if v is True:
+        return Tabs()
+    if isinstance(v, dict):
+        return Tabs(v.get("gap_in", PF.DEFAULT_GAP_IN), v.get("cut_in", PF.DEFAULT_CUT_IN))
+    raise LayoutError('"tabs" must be true, false or {"gap_in": 0.06, "cut_in": 0.5}')
+
+
+def parse_carrier(v):
+    """layout "carrier": {"w_in": 11, "h_in": 14, "x_in": optional, "y_in": optional} or absent."""
+    if not v:
+        return None
+    if not isinstance(v, dict) or "w_in" not in v or "h_in" not in v:
+        raise LayoutError('"carrier" needs {"w_in": 11, "h_in": 14} (x_in / y_in optional: the sheet\'s corner)')
+    return Carrier(v["w_in"], v["h_in"], v.get("x_in"), v.get("y_in"))
 
 
 def load_pieces(pieces):
@@ -161,15 +264,20 @@ def place(pieces, bleed):
         taken.append(p.rect(bleed + GAP_IN / 2))
 
 
-def add_test_square(pieces, bleed):
-    t = Piece("", TEST_SIZE_IN, TEST_SIZE_IN)
-    t.test = True
-    try:
-        place(pieces + [t], bleed)
-    except LayoutError:
-        raise LayoutError("no room for the 1 x 1 in test square; make room or pass --no-test-square") from None
-    pieces.append(t)
-    return t
+def add_test_square(pieces, bleed, tabs=None):
+    """The 1 x 1 in test square(s) in the margin.  With tabs a second one is cut as a perforation, so you can
+    compare how well the perforation holds and snaps against a closed cut."""
+    added = []
+    for variant in (False, True) if tabs else (False,):
+        t = Piece("", TEST_SIZE_IN, TEST_SIZE_IN, tabs=True if variant else False if tabs else None)
+        t.test = True
+        try:
+            place(pieces + added + [t], bleed)
+        except LayoutError:
+            raise LayoutError("no room for the 1 x 1 in test square(s); make room or pass --no-test-square") from None
+        added.append(t)
+    pieces.extend(added)
+    return added
 
 
 def check(pieces, bleed):
@@ -225,57 +333,120 @@ def raster_print(pieces, bleed, scale=0.5):
     return pg
 
 
-def render_cut_preview(pieces, bleed, with_art=True, scale=0.5):
+def cut_geometry(pieces, tabs=None, carrier=None):
+    """What goes to cut.svg: ([points], [closed], [bridge centres]) in the material's coordinates
+    (the carrier's when there is one)."""
+    ox, oy = (carrier.x, carrier.y) if carrier else (0.0, 0.0)
+    paths, closed, bridges = [], [], []
+    for p in pieces:
+        for pts, c in p.cut_paths(tabs):
+            paths.append([(x + ox, y + oy) for x, y in pts])
+            closed.append(c)
+        bridges += [(x + ox, y + oy) for x, y in p.bridges(tabs)]
+    return paths, closed, bridges
+
+
+def cut_marks(carrier=None):
+    ox, oy = (carrier.x, carrier.y) if carrier else (0.0, 0.0)
+    return [(x + ox, y + oy) for x, y in L.MARKS_IN]
+
+
+def check_carrier(pieces, tabs, carrier):
+    """Every cut point must lie inside the sheet (and its margins), none on the carrier."""
+    if not carrier:
+        return []
+    paths, _, _ = cut_geometry(pieces, tabs, carrier)
+    m = L.MARGIN_IN
+    x0, y0 = carrier.x + m, carrier.y + m
+    x1, y1 = carrier.x + L.PAGE_W_IN - m, carrier.y + L.PAGE_H_IN - m
+    bad = [n + 1 for n, p in enumerate(paths)
+           if any(x < x0 - 1e-9 or x > x1 + 1e-9 or y < y0 - 1e-9 or y > y1 + 1e-9 for x, y in p)]
+    return [f"cut path {n} leaves the sheet (cuts are only allowed inside the taped sheet)" for n in bad]
+
+
+def render_cut_preview(pieces, bleed, with_art=True, scale=0.5, tabs=None, carrier=None):
     page = raster_print(pieces, bleed, scale) if with_art else None
-    paths = [p.path() for p in pieces]
     if page is None:
         page = Image.new("RGB", (int(L.PAGE_W_IN * scale * DPI), int(L.PAGE_H_IN * scale * DPI)), "white")
-    # J.render_preview resizes the page itself: hand it the page at its own scale
-    im = _preview(page, paths, scale)
+    paths, closed, bridges = cut_geometry(pieces, tabs, carrier)
+    im = _preview(page, paths, closed, bridges, scale, carrier)
     d = ImageDraw.Draw(im)
+    ox, oy = (carrier.x, carrier.y) if carrier else (0.0, 0.0)
     for p in pieces:
         if p.test:
-            d.text((p.x * DPI * scale + 4, p.y * DPI * scale + 4), "TEST\nSQUARE", fill=(230, 0, 0))
+            label = "TEST SQUARE\n+ TABS" if p._use(tabs) else "TEST\nSQUARE"
+            d.text(((p.x + ox) * DPI * scale + 4, (p.y + oy) * DPI * scale + 4), label, fill=(230, 0, 0))
     return im
 
 
-def _preview(page, paths_in, scale):
-    """The page with the cut lines (red) and crosshair keep-outs (blue) drawn over it."""
-    im = page.convert("RGBA")
+def _preview(page, paths_in, closed, bridges, scale, carrier=None):
+    """The page (on the carrier, if any) with the cut lines (red), bridges (green dots) and crosshair
+    keep-outs (blue) drawn over it."""
     k = DPI * scale
+    if carrier:
+        base = Image.new("RGB", (round(carrier.w * k), round(carrier.h * k)), (205, 180, 140))   # poster board
+        ImageDraw.Draw(base).rectangle([carrier.x * k - 2, carrier.y * k - 2, (carrier.x + L.PAGE_W_IN) * k + 1,
+                                        (carrier.y + L.PAGE_H_IN) * k + 1], outline=(90, 70, 40), width=1)
+        base.paste(page.convert("RGB"), (round(carrier.x * k), round(carrier.y * k)))
+        im = base.convert("RGBA")
+    else:
+        im = page.convert("RGBA")
     ov = Image.new("RGBA", im.size, (0, 0, 0, 0))
     d = ImageDraw.Draw(ov)
-    for mx, my in L.MARKS_IN:
+    for mx, my in cut_marks(carrier):
         c = L.MARK_CLEAR_IN * k
         d.ellipse([mx * k - c, my * k - c, mx * k + c, my * k + c], outline=(0, 90, 255, 120), width=1)
-    for p in paths_in:
+    for p, cl in zip(paths_in, closed):
         pts = [(x * k, y * k) for x, y in p]
-        d.line(pts + [pts[0]], fill=(230, 0, 0, 255), width=2)
+        d.line(pts + ([pts[0]] if cl else []), fill=(230, 0, 0, 255), width=2)
+    for bx, by in bridges:
+        d.ellipse([bx * k - 3, by * k - 3, bx * k + 3, by * k + 3], outline=(0, 160, 60, 255), width=2)
     return Image.alpha_composite(im, ov).convert("RGB")
 
 
-def write_job(folder, name, pieces, bleed=0.0, notes="", created=None, warnings=()):
-    """Check and write the job folder.  pieces: placed Piece list (test square included, flagged)."""
-    problems = check(pieces, bleed)
+def write_job(folder, name, pieces, bleed=0.0, notes="", created=None, warnings=(), tabs=None, carrier=None):
+    """Check and write the job folder.  pieces: placed Piece list (test squares included, flagged).
+    tabs: a Tabs (perforated cut) or None (closed cuts); carrier: a Carrier or None."""
+    problems = check(pieces, bleed) + check_carrier(pieces, tabs, carrier)
     if problems:
         raise LayoutError("; ".join(problems))
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "print.pdf").write_bytes(render_print(pieces, bleed))
-    paths = [p.path() for p in pieces]
-    (folder / "cut.svg").write_text(SJ.cut_svg(paths, L.MARKS_IN))
-    render_cut_preview(pieces, bleed).save(folder / "preview.png")
+    paths, closed, _ = cut_geometry(pieces, tabs, carrier)
+    note = []
+    if tabs:
+        note.append(f"tabs: bridges of {tabs.gap:g} in, cut segments up to {tabs.cut:g} in; open paths are the cut segments")
+    if carrier:
+        note.append(f"material: the {carrier.w:g} x {carrier.h:g} in carrier; the sheet's top-left corner is at "
+                    f"({carrier.x:g}, {carrier.y:g}) in; paths and crosshairs are in carrier coordinates")
+    (folder / "cut.svg").write_text(SJ.cut_svg(paths, cut_marks(carrier), page_in=(carrier.w, carrier.h) if carrier else None,
+                                               closed=closed, comments=note))
+    render_cut_preview(pieces, bleed, tabs=tabs, carrier=carrier).save(folder / "preview.png")
     photos = [p for p in pieces if not p.test]
     created = created or datetime.datetime.now().replace(microsecond=0)
     desc = (f"{len(photos)} photo{'s' if len(photos) != 1 else ''} at true size on a letter sheet, "
-            f"cut on the {'photo edge' if bleed == 0 else f'cut line with {bleed:g} in bleed'}. " + PHOTO_NOTE)
+            f"cut on the {'photo edge' if bleed == 0 else f'cut line with {bleed:g} in bleed'}"
+            + (f", as a perforation (bridges of {tabs.gap:g} in)" if tabs else "")
+            + (f", the sheet taped on a {carrier.w:g} x {carrier.h:g} in carrier" if carrier else "")
+            + ". " + PHOTO_NOTE)
+    steps = list(STEPS)
+    if carrier:
+        steps = [s.format(cw=carrier.w, ch=carrier.h, x=carrier.x, y=carrier.y) for s in CARRIER_STEPS]
+    if tabs:
+        steps.append(TABS_STEP)
+    warnings = list(warnings) + (carrier.warnings() if carrier else [])
     job = {"name": name, "created": created.isoformat(), "page": "letter", "labels": "none", "kind": "photos",
-           "marks_in": [list(m) for m in L.MARKS_IN], "print": "print.pdf", "cut": "cut.svg",
+           "marks_in": [list(m) for m in cut_marks(carrier)], "print": "print.pdf", "cut": "cut.svg",
            "preview": "preview.png", "stickers": len(photos), "bleed_in": bleed,
            "pieces": [{"w_in": p.w, "h_in": p.h, "x_in": p.x, "y_in": p.y, "corner_radius_in": p.r,
-                       "test_square": p.test} for p in pieces],
-           "notes": notes or PHOTO_NOTE, "paper": "photo-glossy", "description": desc, "steps": list(STEPS),
-           "warnings": list(warnings)}
+                       "test_square": p.test, **({"tabs": bool(p._use(tabs))} if tabs else {})} for p in pieces],
+           "notes": notes or PHOTO_NOTE, "paper": "photo-glossy-carrier" if carrier else "photo-glossy",
+           "description": desc, "steps": steps, "warnings": warnings}
+    if tabs:
+        job["tabs"] = tabs.as_dict()
+    if carrier:
+        job["carrier"] = carrier.as_dict()
     (folder / "job.json").write_text(json.dumps(job, indent=2) + "\n")
     return job
 
