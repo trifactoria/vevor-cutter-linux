@@ -62,7 +62,9 @@ def main(argv=None):
     ap.add_argument("--plan", action="store_true", help="print the packing plan as JSON and write nothing")
     ap.add_argument("--name", default="Photos")
     ap.add_argument("--slug")
-    ap.add_argument("--no-test-square", action="store_true", help="leave out the 1 x 1 in test square")
+    ap.add_argument("--test-square", action="store_true",
+                    help='also cut a 1 x 1 in test square in the space the photos leave (layout: "test_square": true)')
+    ap.add_argument("--no-test-square", action="store_true", help="no-op: the test square is off unless --test-square")
     ap.add_argument("--jobs-dir", help="library folder (default $VEVOR_JOBS_DIR or ~/Stickers/jobs)")
     ap.add_argument("--date")
     ap.add_argument("--overwrite", action="store_true")
@@ -70,8 +72,10 @@ def main(argv=None):
     tmp = tempfile.TemporaryDirectory()
     warns = []
     try:
-        if a.bleed < 0 or a.bleed > 0.25:
-            raise J.LayoutError("--bleed must be between 0 and 0.25 in")
+        if a.bleed < 0:
+            raise J.LayoutError("--bleed cannot be negative")
+        if a.bleed > 0.25:
+            warns.append(f"--bleed {a.bleed:g} in is more than 0.25 in")
         data = {}
         if a.image:
             if not a.size or "x" not in a.size.lower():
@@ -87,6 +91,7 @@ def main(argv=None):
             _, pieces = J.parse_layout(data, base=Path(a.layout).resolve().parent, need_files=not a.plan)
         else:
             ap.error("give a LAYOUT.json or --image FILE --size WxH")
+        want_square = a.test_square or data.get("test_square") is True
         setup = J.setup_from(data, registration=a.registration, margin_in=a.margin, gap_in=a.gap, sheet=a.sheet,
                              keep_order=True if a.keep_order else None)
         tabs = None
@@ -110,13 +115,13 @@ def main(argv=None):
             if not a.layout:
                 ap.error("--plan needs a LAYOUT.json")
             bleed = a.bleed
-            print(json.dumps(J.plan(pieces, bleed, setup, test_square=not (a.no_test_square or data.get("test_square") is False),
+            print(json.dumps(J.plan(pieces, bleed, setup, test_square=bool(want_square),
                                     tabs=bool(tabs)), indent=2))
             return 0
-        warns = J.load_pieces(pieces)
+        warns += J.load_pieces(pieces)
         J.place(pieces, a.bleed, setup)
-        if not a.no_test_square:
-            J.add_test_square(pieces, a.bleed, tabs, setup)
+        if want_square:
+            J.add_test_square(pieces, a.bleed, tabs, setup, warns)
         folder = J.jobs_folder(a.jobs_dir) / f"{a.date or datetime.date.today().isoformat()}-{a.slug or J.slugify(a.name)}"
         if folder.exists() and not a.overwrite:
             raise J.LayoutError(f"{folder} exists (--overwrite, or another --slug)")

@@ -91,7 +91,7 @@ class PhotoJobs(unittest.TestCase):
 
     def test_direct_mode_centre_crop_and_test_square(self):
         png = make_image(self.t / "wide.png", 1600, 900)
-        folder = self.run_cli("--image", str(png), "--size", "4x6.125")
+        folder = self.run_cli("--image", str(png), "--size", "4x6.125", "--test-square")
         job = json.loads((folder / "job.json").read_text())
         self.assertEqual(job["paper"], "photo-glossy")
         self.assertEqual(job["stickers"], 1)
@@ -105,13 +105,16 @@ class PhotoJobs(unittest.TestCase):
 
     def test_no_test_square(self):
         png = make_image(self.t / "a.png", 400, 500)
-        folder = self.run_cli("--image", str(png), "--size", "4x5", "--no-test-square")
+        for extra in ((), ("--no-test-square",)):
+            folder = self.run_cli("--image", str(png), "--size", "4x5", "--overwrite", *extra)
+            self.assertFalse(any(p["test_square"] for p in json.loads((folder / "job.json").read_text())["pieces"]))
+            self.assertFalse(any("test square" in s for s in json.loads((folder / "job.json").read_text())["steps"]))
         self.assertFalse(any(p["test_square"] for p in json.loads((folder / "job.json").read_text())["pieces"]))
 
     def test_cut_svg_paths_and_marks(self):
         png = make_image(self.t / "a.png", 400, 500)
         folder = self.run_cli(self.layout([{"file": str(png), "w_in": 4, "h_in": 5, "x_in": 1, "y_in": 1.5}]),
-                              "--registration", "crosshairs")
+                              "--registration", "crosshairs", "--test-square")
         svg = (folder / "cut.svg").read_text()
         self.assertEqual(svg.count('stroke="red"'), 2)          # photo + test square
         self.assertEqual(svg.count('stroke="blue"'), 4)         # the four crosshairs
@@ -155,7 +158,17 @@ class PhotoJobs(unittest.TestCase):
 
     def test_too_big_no_room(self):
         png = make_image(self.t / "a.png", 800, 1000)
-        self.assertEqual(cli.main(["--jobs-dir", str(self.t), "--image", str(png), "--size", "8x10"]), 1)
+        self.assertEqual(cli.main(["--jobs-dir", str(self.t), "--image", str(png), "--size", "9x10"]), 1)
+
+    def test_test_square_without_room_warns_and_continues(self):
+        import contextlib
+        import io
+        png = make_image(self.t / "a.png", 800, 1000)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            rc = cli.main(["--jobs-dir", str(self.t), "--image", str(png), "--size", "8x10", "--test-square"])
+        self.assertEqual(rc, 0)
+        self.assertIn("no room for the 1 x 1 in test square", err.getvalue())
 
     def test_exif_rotated_jpeg_not_embedded_raw(self):
         im = Image.new("RGB", (300, 200), "red")
@@ -267,7 +280,7 @@ class TabsAndCarrierJobs(unittest.TestCase):
     def test_tabs_cut_svg_open_paths_and_pnc_loads_it(self):
         from pnc import svgjob, toolpath
         png = make_image(self.t / "a.png", 400, 500)
-        folder = self.run_cli("--image", str(png), "--size", "4x5", "--tabs")
+        folder = self.run_cli("--image", str(png), "--size", "4x5", "--tabs", "--test-square")
         svg = (folder / "cut.svg").read_text()
         paths = [l for l in svg.splitlines() if l.startswith("<path") and 'stroke="red"' in l]
         self.assertTrue(paths and any(l.endswith('Z"/>') for l in paths))     # the closed test square
@@ -287,9 +300,9 @@ class TabsAndCarrierJobs(unittest.TestCase):
 
     def test_tabs_off_is_byte_identical_to_before(self):
         png = make_image(self.t / "a.png", 400, 500)
-        a = self.run_cli("--image", str(png), "--size", "4x5")
+        a = self.run_cli("--image", str(png), "--size", "4x5", "--test-square")
         text = (a / "cut.svg").read_text()
-        b = self.run_cli("--image", str(png), "--size", "4x5", "--tabs", "--tabs-off", "--overwrite")
+        b = self.run_cli("--image", str(png), "--size", "4x5", "--tabs", "--tabs-off", "--overwrite", "--test-square")
         self.assertEqual((b / "cut.svg").read_text(), text)
         self.assertNotIn("tabs", self.jobj(b))
         self.assertEqual(text.count('stroke="red"'), 2)

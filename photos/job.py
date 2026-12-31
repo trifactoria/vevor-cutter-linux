@@ -36,8 +36,7 @@ ASPECT_TOL = 0.01            # a file whose shape differs from w x h by more tha
 MIN_DPI = 150                # below this a warning (never an upscale)
 
 PHOTO_NOTE = ("Glossy photo paper is thicker and heavier than sticker stock: it has not been cut-tested. "
-              "Cut the 1 x 1 in test square first and look at it before cutting the photos; blade depth "
-              "and force are set on the machine.")
+              "Blade depth and force are set on the machine.")
 STEPS = [
     "Print print.pdf on glossy photo paper at actual size (100 %, no fit to page), photo quality; let the ink dry.",
     "Load the printed sheet face up, set the panel origin at its top-left corner.",
@@ -402,22 +401,25 @@ def place(pieces, bleed, setup=None):
         raise LayoutError(f"{what} does not fit on the {setup.sheet.w:g} x {setup.sheet.h:g} in sheet {where}")
 
 
-def add_test_square(pieces, bleed, tabs=None, setup=None):
+def add_test_square(pieces, bleed, tabs=None, setup=None, warns=None):
     """The 1 x 1 in test square(s) in the space the photos leave.  With tabs a second one is cut as a perforation,
-    so you can compare how well the perforation holds and snaps against a closed cut."""
+    so you can compare how well the perforation holds and snaps against a closed cut.  With no room the square is
+    left out and a warning is appended to warns (never a failure)."""
     setup = setup or Setup()
     added = []
     for variant in (False, True) if tabs else (False,):
         t = Piece("", TEST_SIZE_IN, TEST_SIZE_IN, tabs=True if variant else False if tabs else None)
         t.test = True
         if not _place_small(t, [p for p in pieces + added if p.x is not None], bleed, setup):
-            raise LayoutError("no room for the 1 x 1 in test square(s); make room or pass --no-test-square")
+            if warns is not None:
+                warns.append("no room for the 1 x 1 in test square" + ("s" if tabs else "") + "; left out")
+            break
         added.append(t)
     pieces.extend(added)
     return added
 
 
-def plan(pieces, bleed, setup, test_square=True, tabs=False):
+def plan(pieces, bleed, setup, test_square=False, tabs=False):
     """The packing plan as a plain dict (no files): placements, what did not fit, the free rectangles that are
     left and which standard frames could still be added.  Pieces without a position are packed (as place())."""
     setup = setup or Setup()
@@ -619,7 +621,7 @@ REGISTER_CORNERS = ("Register on the sheet's own corners (nothing is printed the
                     "taken from the model. The head only moves when you tap, and nothing is cut while you calibrate.")
 
 
-def make_steps(setup, carrier, tabs):
+def make_steps(setup, carrier, tabs, has_square=True):
     reg = (REGISTER_CROSSHAIRS if setup.registration == REG_CROSSHAIRS else
            REGISTER_CORNERS.format(on_carrier=" (the sheet's, not the carrier's)" if carrier else ""))
     base = CARRIER_STEPS if carrier else STEPS
@@ -631,6 +633,10 @@ def make_steps(setup, carrier, tabs):
                            "Print print.pdf on glossy photo paper at actual size (100 %, no fit to page), photo quality; let the ink "
                            "dry. There are no crosshairs: the sheet's corners are the reference, so load the sheet square.")
                  for s in steps]
+    if not has_square:
+        steps = [("Set blade depth and force on the machine for photo paper (the blade also scores the carrier, so use the "
+                  "lightest force that cuts through)." if carrier else "Set blade depth and force on the machine for photo paper.")
+                 if "test square" in s else s for s in steps]
     if tabs:
         steps.append(TABS_STEP)
     return steps
@@ -667,7 +673,7 @@ def write_job(folder, name, pieces, bleed=0.0, notes="", created=None, warnings=
             + (f", as a perforation (bridges of {tabs.gap:g} in)" if tabs else "")
             + (f", the sheet taped on a {carrier.w:g} x {carrier.h:g} in carrier" if carrier else "")
             + ". " + PHOTO_NOTE)
-    steps = make_steps(setup, carrier, tabs)
+    steps = make_steps(setup, carrier, tabs, any(p.test for p in pieces))
     warnings = list(warnings) + (carrier.warnings() if carrier else []) + setup.warnings()
     job = {"name": name, "created": created.isoformat(), "page": "letter" if setup.sheet.is_letter() else "custom",
            "labels": "none", "kind": "photos", "registration": setup.registration, "margin_in": setup.margin,

@@ -92,7 +92,8 @@ class PlanTests(unittest.TestCase):
         return json.loads(out)
 
     def test_three_photos_fit_with_corners(self):
-        d = self.plan(THREE)
+        self.assertEqual(self.plan(THREE)["test_squares"], [])      # off unless asked
+        d = self.plan(THREE, "--test-square")
         self.assertTrue(d["fits_all"])
         self.assertEqual(d["not_fitted"], [])
         self.assertEqual(d["registration"], "corners")
