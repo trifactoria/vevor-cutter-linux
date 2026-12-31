@@ -104,7 +104,7 @@ optical eye, no contour-cut support) from Linux.
   lid stickers, `nouveau-hang-tags` on cardstock). Tests `tests/test_collection.py` (CleanOutline, Twine),
   pictures `scripts/collection-clean-pictures.py`, `docs/collection-labels.md`.
 - `photos/`: `vevor-photos LAYOUT.json | --image F --size WxH [--bleed IN]`: cropped pictures at true size (print.pdf written by
-  `photos/pdfimg.py`, JPEG embedded as-is) + rectangle/rounded cut lines + a 1 x 1 in test square, the sticker crosshairs
+  `photos/pdfimg.py`, JPEG embedded as-is) + rectangle/rounded cut lines (+ a 1 x 1 in test square only with `--test-square` / `"test_square": true`; no room = warning; convenience checks are stderr warnings, `--no-test-square` is a no-op), the sticker crosshairs
   (`stickers.layout`), paper `photo-glossy` (pnc/papers.py, not cut-tested). Tests `tests/test_photos.py`, pictures
   `scripts/photos-pictures.py`. `--tabs` / `"tabs"` (`--tab-gap` 0.06 in, `--tab-cut` 0.5 in, `--tabs-off`): photos cut as a
   perforation (`stickers/perforate.py`, `Piece.cut_paths`, open paths in cut.svg via `stickers.job.cut_svg(closed=)`; a bridge
